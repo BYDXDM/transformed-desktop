@@ -138,7 +138,7 @@ class Logger:
                 with open(LOG_FILE, "a", encoding="utf-8") as f:
                     f.write(entry + "\n")
                 Logger._trim()
-        except:
+        except Exception:
             pass
         return entry
 
@@ -152,7 +152,7 @@ class Logger:
             if len(lines) > _LOG_MAX:
                 Path(log_file).write_text(
                     "".join(lines[-(_LOG_MAX - 100):]), encoding="utf-8")
-        except:
+        except Exception:
             pass
 
     @staticmethod
@@ -161,7 +161,7 @@ class Logger:
             try:
                 with open(LOG_FILE, "r", encoding="utf-8") as f:
                     return f.read().splitlines()
-            except:
+            except Exception:
                 return []
         return []
 
@@ -230,6 +230,7 @@ class AppSettings:
         "theme": "superhero",
         "update_last_check": 0.0,
         "parallel": 2,
+        "ffmpeg_path": "",
     }
     _lock = threading.Lock()
 
@@ -243,9 +244,23 @@ class AppSettings:
             if self.path.exists():
                 raw = json.loads(self.path.read_text(encoding="utf-8"))
                 if isinstance(raw, dict):
-                    self.data.update({k: raw[k] for k in self.DEFAULTS if k in raw})
+                    for k, dflt in self.DEFAULTS.items():
+                        if k in raw:
+                            self.data[k] = self._coerce(raw[k], dflt)
         except Exception:
             pass
+
+    @staticmethod
+    def _coerce(value, default):
+        """按默认值的类型过滤被手改坏的配置（例如把 ffmpeg_path 写成数字）。
+        坏值一律退回默认，否则 Path(123) 这类错误会在 UI 线程里直接抛异常。"""
+        if isinstance(default, bool):
+            return value if isinstance(value, bool) else default
+        if isinstance(default, str):
+            return value if isinstance(value, str) else default
+        if isinstance(default, (int, float)):
+            return value if isinstance(value, (int, float)) and not isinstance(value, bool) else default
+        return value
 
     def save(self):
         with self._lock:
@@ -261,5 +276,7 @@ class AppSettings:
         return self.data.get(key, self.DEFAULTS.get(key))
 
     def set(self, key, value):
+        if key in self.DEFAULTS:
+            value = self._coerce(value, self.DEFAULTS[key])
         self.data[key] = value
         self.save()

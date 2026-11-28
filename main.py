@@ -26,6 +26,7 @@ import json
 import re
 import shutil
 import subprocess
+import traceback
 import urllib.request as _urlreq
 import urllib.parse
 from pathlib import Path
@@ -46,7 +47,8 @@ from app_common import (
     _validated_output_file, _LOG_LOCK, sanitize_windows_filename,
 )
 import ui_style
-from ffmpeg_tools import download_ffmpeg, get_ffmpeg_path, media_duration
+from ffmpeg_tools import (FFMPEG_TIMEOUT_SEC, download_ffmpeg, get_ffmpeg_path,
+                          verify_ffmpeg)
 from bili_api import (
     check_foreign_access,
     search_bilibili_songs,
@@ -119,7 +121,14 @@ class App(ttk.Window):
         self.convert_cards = {}
         exe_dir = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).parent
         self.output_dir = str(exe_dir / "transformed_output")
-        Path(self.output_dir).mkdir(parents=True, exist_ok=True)
+        # exe 目录可能不可写（装在 Program Files、或从只读/低完整性目录运行），
+        # 这里失败不能连累启动，回退到用户目录
+        if not self._ensure_dir(self.output_dir):
+            fallback = Path(os.environ.get("LOCALAPPDATA") or str(Path.home())) / \
+                "transformed-desktop" / "transformed_output"
+            if self._ensure_dir(str(fallback)):
+                self.output_dir = str(fallback)
+            Logger.log(f"默认输出目录不可写，改用: {self.output_dir}")
         # 上次设置的输出目录仍然存在时优先使用
         saved_dir = self.settings.get("output_dir")
         if saved_dir and Path(saved_dir).is_dir():
@@ -163,11 +172,16 @@ class App(ttk.Window):
         self.after(2500, self._check_update_async)
 
     def _set_window_icon(self):
-        """用看板娘立绘生成窗口图标"""
+        """窗口/任务栏图标：优先用 assets/app.ico（多尺寸，任务栏清晰）"""
         try:
+            ico = get_asset("app.ico")
+            if ico:
+                self.iconbitmap(ico)
+                return
+            # 兜底：没有 ico 时用立绘裁头做图标
             p = get_asset("whale_left.webp")
             if p:
-                img = Image.open(p).convert("RGBA")
+                img = Image.open(p).convert("RGBA").crop((270, 0, 850, 580))
                 img.thumbnail((64, 64), Image.LANCZOS)
                 self._icon_img = ImageTk.PhotoImage(img)
                 self.iconphoto(True, self._icon_img)
@@ -193,6 +207,24 @@ class App(ttk.Window):
             Logger.log(f"加载看板娘图片失败: {fname} {e}")
             return None
     
+    def _ffmpeg(self):
+        """当前可用的 ffmpeg 路径（含用户在设置里手动指定的一项）"""
+        return get_ffmpeg_path(self.settings.get("ffmpeg_path") or "")
+
+    @staticmethod
+    def _ensure_dir(path):
+        """确保目录存在且可写；返回是否可用（不抛异常，供启动期调用）"""
+        try:
+            p = Path(path)
+            p.mkdir(parents=True, exist_ok=True)
+            probe = p / ".write_probe"
+            probe.write_text("", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            return True
+        except Exception as e:
+            Logger.log(f"目录不可用: {path} {e}")
+            return False
+
     def _check_deps(self):
         # 关键库缺失才提示（ffmpeg 可选，但提供自动下载）
         missing = []
@@ -207,14 +239,20 @@ class App(ttk.Window):
                           "\n\n请重新打包 exe 或 pip install",
                           "warning")
         
-        # ffmpeg 缺失 → 询问是否自动下载
-        if not get_ffmpeg_path():
-            if messagebox.askyesno(
+        # ffmpeg 缺失 → 自动下载 / 手动指定 / 跳过
+        if not self._ffmpeg():
+            choice = messagebox.askyesnocancel(
                 "ffmpeg 未找到",
                 "MP4转MP3和部分视频下载需要 ffmpeg。\n\n"
-                "是否现在自动下载并安装？\n"
-                "(约30MB，下载后即可使用)"):
+                "• 是：自动下载并安装（约30MB）\n"
+                "• 否：本次跳过\n"
+                "• 取消：手动指定已有的 ffmpeg.exe")
+            if choice:
                 self._setup_ffmpeg()
+            elif choice is None:
+                self._set_ffmpeg_path()
+                if not self._ffmpeg():
+                    self.status.config(text="提示: 仍未找到 ffmpeg，MP4转MP3功能不可用")
             else:
                 self.status.config(
                     text="提示: 未安装 ffmpeg，MP4转MP3功能不可用（其他功能正常）")
@@ -501,6 +539,8 @@ class App(ttk.Window):
                command=self._open_output_folder).pack(side=RIGHT, padx=(8, 0))
         Button(b, text="更改目录", style="Ghost.Small.TButton",
                command=self._set_output).pack(side=RIGHT)
+        Button(b, text="ffmpeg 路径", style="Ghost.Small.TButton",
+               command=self._set_ffmpeg_path).pack(side=RIGHT, padx=(0, 8))
 
     # ---- 页面：视频下载 ----
     def _page_download(self, parent):
@@ -794,8 +834,10 @@ class App(ttk.Window):
     def _set_output(self):
         d = filedialog.askdirectory(title="选择输出目录", initialdir=self.output_dir)
         if d:
+            if not self._ensure_dir(d):
+                self.show_toast("不可用", f"这个目录不可写:\n{d}", "error")
+                return
             self.output_dir = d
-            Path(d).mkdir(parents=True, exist_ok=True)
             self.settings.set("output_dir", d)
             if getattr(self, "_output_path_lbl", None):
                 try:
@@ -803,6 +845,30 @@ class App(ttk.Window):
                 except tk.TclError:
                     pass
             self.status.config(text=f"输出目录: {d}（已记住）")
+
+    def _set_ffmpeg_path(self):
+        """手动指定已有的 ffmpeg（自动查找不到时的兜底入口）"""
+        cur = self._ffmpeg() or ""
+        init_dir = str(Path(cur).parent) if cur else ""
+        title = "选择 ffmpeg 可执行文件" if not cur else f"当前: {cur}"
+        p = filedialog.askopenfilename(
+            title=title,
+            initialdir=init_dir or None,
+            filetypes=[("ffmpeg", "ffmpeg.exe ffmpeg"), ("所有文件", "*.*")])
+        if not p:
+            return
+        pp = Path(p)
+        if not pp.exists():
+            self.show_toast("无效", f"路径不存在:\n{p}", "error")
+            return
+        # 只判存在不够：用户可能选了个改了名的别的程序，实跑一次 -version 才算数
+        ok = str(pp) if pp.is_file() else (get_ffmpeg_path(p) or "")
+        if not ok or not verify_ffmpeg(ok):
+            self.show_toast("无效", f"这个文件不是可用的 ffmpeg:\n{p}", "error")
+            return
+        self.settings.set("ffmpeg_path", ok)
+        self.status.config(text=f"ffmpeg: {ok}（已记住）")
+        self.show_toast("已指定", f"ffmpeg 已指定:\n{ok}", "success")
 
     # ---- 主题 ----
     def _theme_colors(self):
@@ -1007,14 +1073,15 @@ class App(ttk.Window):
         dlg.grab_set()
         dlg.configure(bg=self._theme_colors()["root"])
 
-        ttk.Label(dlg, text="请用 B 站 APP 扫描二维码登录",
-                  font=(UI_FONT, 10, "bold"),
-                  bg=self._theme_colors()["root"],
-                  fg=self._theme_colors()["fg"]).pack(padx=16, pady=(14, 6))
+        # ttk 控件不接受 bg/fg（TclError: unknown option "-bg"），要自绘底色只能用 tk.Label
+        tk.Label(dlg, text="请用 B 站 APP 扫描二维码登录",
+                 font=(UI_FONT, 10, "bold"),
+                 bg=self._theme_colors()["root"],
+                 fg=self._theme_colors()["fg"]).pack(padx=16, pady=(14, 6))
         photo = ImageTk.PhotoImage(qr_img)
         self._qr_photo = photo  # 持引用，防止被 GC 后图片消失
-        ttk.Label(dlg, image=photo,
-                  bg=self._theme_colors()["root"]).pack(padx=16, pady=4)
+        tk.Label(dlg, image=photo, bd=0,
+                 bg=self._theme_colors()["root"]).pack(padx=16, pady=4)
         status_lbl = ttk.Label(dlg, text="等待扫码…", style="Dim.TLabel")
         status_lbl.pack(padx=16, pady=(2, 4))
         ttk.Label(dlg, text="登录凭据仅保存在本机；登录后 B 站视频可下载更高清晰度",
@@ -1138,7 +1205,11 @@ class App(ttk.Window):
                 cb = mk_cb(i, f)
                 cb(0, "开始...")
                 try:
-                    ok, result = conv_fn(f, self.output_dir, cb)
+                    if key == "mp4":
+                        # 传入手动指定的 ffmpeg，否则设置里的路径在转换页不生效
+                        ok, result = conv_fn(f, self.output_dir, cb, self._ffmpeg())
+                    else:
+                        ok, result = conv_fn(f, self.output_dir, cb)
                 except Exception as e:
                     ok, result = False, str(e)
                     Logger.log(f"❌ 转换异常: {Path(f).name}: {e}")
@@ -1172,6 +1243,16 @@ class App(ttk.Window):
             callback()
         else:
             self._schedule_progress_ui(source, callback)
+
+    def report_callback_exception(self, exc, val, tb):
+        """Tk 回调里抛出的异常默认只往 stderr 打——打包成 exe 后没有控制台，
+        用户看到的就是"点了没反应"（如弹窗只建了一半留下空白模态框）。"""
+        err = "".join(traceback.format_exception(exc, val, tb))
+        Logger.log(f"❌ UI 回调异常:\n{err}")
+        try:
+            self.show_toast("操作失败", str(val), "error")
+        except Exception:
+            pass
 
     def _drain_progress_events(self):
         """Apply each source's latest pending update once per 50 ms UI tick."""
@@ -1265,7 +1346,12 @@ class App(ttk.Window):
                                 shell=False, creationflags=no_window)
         # communicate() 一次性收齐输出并自动排水双管道（防管道缓冲写满死锁），
         # 失败时 stderr 仍可读——不能用 wait()+close 再 read（会读到已关闭的管道）
-        _, err = proc.communicate()
+        try:
+            _, err = proc.communicate(timeout=FFMPEG_TIMEOUT_SEC)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            raise RuntimeError(f"ffmpeg 超过 {FFMPEG_TIMEOUT_SEC // 60} 分钟无响应，已中止")
         if proc.returncode != 0:
             msg = (err or b"").decode("utf-8", errors="replace")[-300:]
             raise RuntimeError("ffmpeg 处理失败(code=%d): %s" % (proc.returncode, msg))
@@ -1311,7 +1397,7 @@ class App(ttk.Window):
                 raise RuntimeError("下载失败：%s" % what)
             return hits[0]
 
-        ffmpeg = get_ffmpeg_path()
+        ffmpeg = self._ffmpeg()
         tmps = []
         try:
             if is_mp3:
@@ -1446,8 +1532,12 @@ class App(ttk.Window):
                         item = it
                         break
             if item is None:
-                # 队列空，本 worker 退出；最后一个退出时提示完成
+                # 队列空：退出前必须在同一把锁里复查，否则"判空→退出"的窗口内
+                # 新入队的任务没人接手（并发位也已被本 worker 占着，_ensure_workers
+                # 算出 need<=0 不会补人），项会永远停在 waiting
                 with self.dl_queue_lock:
+                    if any(it["status"] in ("waiting", "retrying") for it in self.dl_queue):
+                        continue
                     self._active_workers -= 1
                     alive = self._active_workers
                 if alive <= 0:
@@ -1470,6 +1560,12 @@ class App(ttk.Window):
             vals = list(self._dl_pcts.values())
         return sum(vals) / len(vals) if vals else 0.0
 
+    def _drop_dl_pct(self, uid):
+        """下载项结束（无论成功/失败/提前返回）都必须清掉自己的进度条目，
+        否则聚合进度条会残留幽灵进度，把总进度永远压在某个值上"""
+        with self._dl_pcts_lock:
+            self._dl_pcts.pop(uid, None)
+
     def _do_dl_item(self, item):
         """下载单个队列项（在后台线程中执行，可多线程并行）"""
         url = item["url"]
@@ -1482,6 +1578,7 @@ class App(ttk.Window):
         if not HAS_YTDLP:
             item["status"] = "failed"
             item["error"] = "请安装 yt-dlp"
+            self._drop_dl_pct(uid)
             self.show_toast("缺少依赖", "请安装 yt-dlp:\npip install yt-dlp", "error", _from_thread=True)
             return
 
@@ -1516,6 +1613,7 @@ class App(ttk.Window):
                 item["error"] = reason
                 Logger.log(f"⚠ 外网受限: {reason}")
                 # 进度条复位走 mailbox（可覆盖），弹窗进 FIFO 逐条展示
+                self._drop_dl_pct(uid)
                 self._run_on_ui("download-error", lambda: self.dl_prog.config(value=0))
                 self._queue_message("需要代理",
                     f"该视频在 YouTube/X，当前网络无法直接访问。\n\n{reason}\n\n"
@@ -1593,7 +1691,7 @@ class App(ttk.Window):
             self._dl_with_ytdlp(item, ready_url, is_mp3, is_foreign,
                                 bili_headers, uid, cb, progress_hook)
         finally:
-            self._dl_pcts.pop(uid, None)
+            self._drop_dl_pct(uid)
             self._run_on_ui("download-finished", lambda: (
                 self.dl_prog.stop(),
                 self.dl_prog.config(mode="determinate"),
@@ -1623,7 +1721,7 @@ class App(ttk.Window):
                 ready_url,
                 is_mp3=is_mp3,
                 output_dir=self.output_dir,
-                ffmpeg_path=get_ffmpeg_path(),
+                ffmpeg_path=self._ffmpeg(),
                 progress_hook=progress_hook,
                 cookiefile=BILI_COOKIEFILE if BILI_COOKIEFILE.exists() else None,
                 extra_headers=bili_headers,
@@ -1741,10 +1839,10 @@ class App(ttk.Window):
         dlg.grab_set()
         dlg.configure(bg=self._theme_colors()["root"])
 
-        ttk.Label(dlg, text=f"🔍 搜索: {query}  （共 {len(results)} 条结果）",
-                  font=(UI_FONT, 10, "bold"),
-                  bg=self._theme_colors()["root"],
-                  fg=self._theme_colors()["fg"]).pack(padx=12, pady=(12, 6), anchor=W)
+        tk.Label(dlg, text=f"🔍 搜索: {query}  （共 {len(results)} 条结果）",
+                 font=(UI_FONT, 10, "bold"),
+                 bg=self._theme_colors()["root"],
+                 fg=self._theme_colors()["fg"]).pack(padx=12, pady=(12, 6), anchor=W)
         ttk.Label(dlg, text="点击选中后自动开始下载 MP3",
                   font=(UI_FONT, 9), style="Dim.TLabel").pack(padx=12, anchor=W)
 
@@ -2009,7 +2107,7 @@ class App(ttk.Window):
             with _LOG_LOCK:
                 Path(_validated_output_file(LOG_FILE, Path.home())).write_text(
                     "", encoding="utf-8")
-        except:
+        except Exception:
             pass
 
 
@@ -2020,15 +2118,24 @@ if __name__ == "__main__":
     def _global_excepthook(exc_type, exc_value, exc_tb):
         err = "".join(_tb.format_exception(exc_type, exc_value, exc_tb))
         Logger.log(f"❌ 未捕获异常:\n{err}")
+        # tkinter 只能在主线程里用：后台线程的异常只记日志，否则弹窗本身会再崩一次
+        if threading.current_thread() is not threading.main_thread():
+            return
         try:
             import tkinter as _tk
             from tkinter import messagebox as _mb
-            root = _tk.Tk()
-            root.withdraw()
-            _mb.showerror("程序错误", f"发生未处理的错误:\n{exc_value}\n\n详细已记录到日志")
-            root.destroy()
-        except Exception:
-            pass
+            text = f"发生未处理的错误:\n{exc_value}\n\n详细已记录到日志"
+            root = _tk._default_root
+            if root is not None and root.winfo_exists():
+                # 复用主窗口的 Tk 解释器；新建第二个 Tk() 会抛 TclError，提示根本弹不出来
+                _mb.showerror("程序错误", text, parent=root)
+            else:
+                tmp = _tk.Tk()
+                tmp.withdraw()
+                _mb.showerror("程序错误", text)
+                tmp.destroy()
+        except Exception as e:
+            Logger.log(f"错误提示弹窗失败: {e}")
     
     sys.excepthook = _global_excepthook
     app = App()

@@ -12,28 +12,60 @@ import urllib.request as _urlreq
 from app_common import Logger, _validated_output_file
 from net_guard import guarded_urlopen
 
+# 单次 ffmpeg 调用的硬超时（秒）。无超时的 communicate() 一旦 ffmpeg 卡住，
+# 下载/转换线程会永久挂起且 task_running 永远为 True，界面彻底锁死。
+FFMPEG_TIMEOUT_SEC = 600
+
+
+def _exe_dir():
+    """exe 所在目录（打包后是 exe 目录，未打包是脚本目录）"""
+    # exe 打包后 __file__ 是临时解压目录，用 sys.executable 的目录
+    return Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).parent
+
+
+def _user_ffmpeg_dir():
+    """可写的兜底安装目录：%LOCALAPPDATA%\\transformed-desktop\\ffmpeg"""
+    base = os.environ.get("LOCALAPPDATA") or str(Path.home())
+    return Path(base) / "transformed-desktop" / "ffmpeg"
+
+
+def _is_writable(d):
+    try:
+        d.mkdir(parents=True, exist_ok=True)
+        probe = d / ".write_probe"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return True
+    except Exception:
+        return False
+
 
 def get_ffmpeg_dir():
-    """ffmpeg 安装目录：优先 exe 同目录，其次用户目录"""
-    # exe 打包后 __file__ 是临时解压目录，用 sys.executable 的目录
-    exe_dir = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).parent
-    return exe_dir / "ffmpeg"
+    """ffmpeg 安装目录：exe 同目录优先；不可写（如装在 Program Files）退回用户目录"""
+    bundled = _exe_dir() / "ffmpeg"
+    return bundled if _is_writable(bundled) else _user_ffmpeg_dir()
 
 
-def get_ffmpeg_path():
-    """查找可用的 ffmpeg"""
-    # 1. 系统 PATH
+def get_ffmpeg_path(configured=""):
+    """查找可用的 ffmpeg：手动指定 → 系统 PATH → exe 自带 → 用户目录"""
+    # 1. 用户在设置里手动指定的路径（可以是 exe，也可以是含 bin 的目录）
+    if configured:
+        p = Path(configured)
+        if p.is_file():
+            return str(p)
+        cand = p / "bin" / ("ffmpeg.exe" if os.name == "nt" else "ffmpeg")
+        if cand.is_file():
+            return str(cand)
+    # 2. 系统 PATH
     found = shutil.which("ffmpeg")
     if found:
         return found
-    # 2. 随 exe 分发
-    candidates = [
-        get_ffmpeg_dir() / "bin" / "ffmpeg.exe",
-        get_ffmpeg_dir() / "bin" / "ffmpeg",
-    ]
-    for c in candidates:
-        if c.exists():
-            return str(c)
+    # 3. 随 exe 分发 / 自动下载落地处
+    for d in (_exe_dir() / "ffmpeg", _user_ffmpeg_dir()):
+        for name in ("ffmpeg.exe", "ffmpeg"):
+            c = d / "bin" / name
+            if c.exists():
+                return str(c)
     return None
 
 
@@ -96,11 +128,21 @@ def download_ffmpeg(progress_cb=None):
         if not bin_dir:
             return False, "ffmpeg 压缩包结构异常，未找到 bin 目录"
 
-        # 移动 ffmpeg.exe 到我们的 ffmpeg/bin/
+        # 移动 ffmpeg.exe 到我们的 ffmpeg/bin/：先落到 bin.new 再整体替换，
+        # 否则旧版本残留的 DLL（如 avcodec 旧号）与新 exe 混放会让 ffmpeg 起不来
         target = dest / "bin"
-        target.mkdir(exist_ok=True)
+        staging = dest / "bin.new"
+        shutil.rmtree(staging, ignore_errors=True)
+        staging.mkdir(parents=True, exist_ok=True)
         for f in bin_dir.iterdir():
-            shutil.copy2(f, target / f.name)
+            if f.is_file():
+                shutil.copy2(f, staging / f.name)
+        old = dest / "bin.old"
+        shutil.rmtree(old, ignore_errors=True)
+        if target.exists():
+            target.rename(old)
+        staging.rename(target)
+        shutil.rmtree(old, ignore_errors=True)
 
         if not get_ffmpeg_path():
             return False, "ffmpeg 解压完成但未找到可执行文件"
@@ -117,17 +159,15 @@ def download_ffmpeg(progress_cb=None):
             pass
 
 
-def media_duration(ffmpeg, path, no_window=0):
-    """用 ffprobe 读取媒体时长（秒），失败返回 None"""
-    ffprobe = Path(ffmpeg).with_name("ffprobe.exe" if os.name == "nt" else "ffprobe")
-    if not ffprobe.exists():
-        return None
+def verify_ffmpeg(path):
+    """实跑 `ffmpeg -version` 确认这个路径真的是 ffmpeg（防止用户随手选了别的 exe）"""
+    if not path:
+        return False
+    no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
     try:
-        proc = subprocess.run(
-            [str(ffprobe), "-v", "error", "-show_entries", "format=duration",
-             "-of", "default=nw=1:nk=1", str(path)],
-            capture_output=True, shell=False, timeout=30,
-            creationflags=no_window)
-        return float(proc.stdout.decode("ascii", "replace").strip())
+        proc = subprocess.run([str(path), "-version"], capture_output=True,
+                              shell=False, timeout=15, creationflags=no_window)
+        out = (proc.stdout or b"") + (proc.stderr or b"")
+        return proc.returncode == 0 and b"ffmpeg version" in out
     except Exception:
-        return None
+        return False

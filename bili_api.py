@@ -109,7 +109,7 @@ def search_bilibili_songs(query, limit=6):
     results = []
     try:
         enc = urllib.parse.quote(query)
-        buvid3 = _get_buvid3()
+        buvid3 = get_buvid3_cached()
         cookie = f"buvid3={buvid3}" if buvid3 else "buvid3=infoc"
         req = _urlreq.Request(
             f"https://api.bilibili.com/x/web-interface/search/type?search_type=video&keyword={enc}",
@@ -213,7 +213,12 @@ def write_netscape_cookies(path, cookies, domain=".bilibili.com"):
     lines = ["# Netscape HTTP Cookie File",
              "# 由 transformed 生成，请勿外传（等同登录凭据）"]
     for name, value in cookies.items():
-        lines.append(f"{domain}\tTRUE\t/\tFALSE\t0\t{name}\t{value}")
+        # 值里若有制表符/换行，会伪造出额外的 cookie 行（凭据文件被注入或损坏）
+        safe_name = str(name).replace("\t", "").replace("\r", "").replace("\n", "")
+        safe_value = str(value).replace("\t", "").replace("\r", "").replace("\n", "")
+        if not safe_name:
+            continue
+        lines.append(f"{domain}\tTRUE\t/\tFALSE\t0\t{safe_name}\t{safe_value}")
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 

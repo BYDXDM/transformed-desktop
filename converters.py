@@ -9,7 +9,7 @@ from pathlib import Path
 from PIL import Image
 
 from app_common import _validated_output_file
-from ffmpeg_tools import get_ffmpeg_path
+from ffmpeg_tools import FFMPEG_TIMEOUT_SEC, get_ffmpeg_path
 
 try:
     from ebooklib import epub
@@ -28,6 +28,8 @@ def conv_epub(path, out_dir, cb):
         out = _validated_output_file(Path(out_dir) / f"{name}.txt", out_dir)
         texts = []
         items = list(book.get_items_of_type(epub.ITEM_DOCUMENT))
+        if not items:
+            return False, "EPUB 里没有可解析的文档"
         for i, item in enumerate(items):
             html = item.get_body_content().decode("utf-8", errors="replace")
             text = re.sub(r'<[^>]+>', ' ', html)
@@ -35,6 +37,8 @@ def conv_epub(path, out_dir, cb):
             text = re.sub(r'\s+', ' ', text).strip()
             if text: texts.append(text)
             cb(0.1 + (i/len(items))*0.8, f"解析 {i+1}/{len(items)}")
+        if not texts:
+            return False, "EPUB 里没有可提取的文本"
         cb(0.9, "写入文件...")
         Path(out).write_text("\n\n".join(texts), encoding="utf-8")
         cb(1.0, "完成")
@@ -43,8 +47,9 @@ def conv_epub(path, out_dir, cb):
         return False, str(e)
 
 
-def conv_mp4(path, out_dir, cb):
-    ffmpeg = get_ffmpeg_path()
+def conv_mp4(path, out_dir, cb, ffmpeg=None):
+    # 允许调用方传入用户在设置里手动指定的 ffmpeg；不传才回退自动查找
+    ffmpeg = ffmpeg or get_ffmpeg_path()
     if not ffmpeg:
         return False, "未找到 ffmpeg，请重新启动程序并选择自动下载"
     # GUI(pythonw) 模式下防止 ffmpeg 弹出黑色控制台窗口
@@ -62,7 +67,12 @@ def conv_mp4(path, out_dir, cb):
                                 creationflags=no_window)
         # communicate() 一次性收齐输出并自动排水双管道（防管道缓冲写满死锁），
         # 失败时 stderr 仍可读——不能用 wait()+close 再 read（会读到已关闭的管道）
-        _, err = proc.communicate()
+        try:
+            _, err = proc.communicate(timeout=FFMPEG_TIMEOUT_SEC)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            proc.communicate()
+            return False, f"ffmpeg 超过 {FFMPEG_TIMEOUT_SEC // 60} 分钟无响应，已中止"
         if proc.returncode != 0:
             msg = (err or b"").decode("utf-8", errors="replace")[-300:]
             return False, f"ffmpeg 转换失败(code={proc.returncode}): {msg}"
@@ -100,7 +110,9 @@ def _as_jpeg_writable(img):
 def conv_webp(path, out_dir, cb):
     try:
         cb(0.3, "解码...")
-        img = Image.open(path)
+        # 必须 with：Image.open 是惰性句柄，不关会让源图在 Windows 上一直被占用
+        with Image.open(path) as src:
+            img = src.copy()
         name = Path(path).stem
         out = _validated_output_file(Path(out_dir) / f"{name}.jpg", out_dir)
         img = _as_jpeg_writable(img)

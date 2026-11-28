@@ -13,6 +13,8 @@ transformed_output/
 build/
 dist/
 *.spec
+# 打包配置要跟着源码走（图标、datas、hiddenimports 都在里面）
+!transformed.spec
 
 # 打包
 *.exe

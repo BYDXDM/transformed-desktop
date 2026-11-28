@@ -9,6 +9,9 @@ EXE = "dist/transformed.exe"
 
 def main():
     token = os.environ.get("GITHUB_TOKEN", "")
+    if not token:
+        print("未设置 GITHUB_TOKEN 环境变量，退出")
+        sys.exit(1)
     headers = {
         "Authorization": f"token {token}",
         "Accept": "application/vnd.github+json",
