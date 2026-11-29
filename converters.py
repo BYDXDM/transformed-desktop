@@ -12,10 +12,38 @@ from app_common import _validated_output_file
 from ffmpeg_tools import FFMPEG_TIMEOUT_SEC, get_ffmpeg_path
 
 try:
+    import ebooklib
     from ebooklib import epub
     HAS_EBOOKLIB = True
 except ImportError:
     HAS_EBOOKLIB = False
+
+
+def _spine_ordered_documents(book):
+    """按 spine（阅读顺序）收集正文文档。
+
+    OPF manifest 的声明顺序不等于阅读顺序（linear="no"、目录重排很常见），
+    阅读顺序由 <spine> 决定。spine 缺失/解析失败/引用无效时返回 []，
+    由调用方回退 manifest 顺序。兼容 ebooklib 0.18 的 (idref, linear)
+    元组与对象两种 spine 条目形态。
+    """
+    try:
+        items = []
+        for entry in book.spine:
+            if isinstance(entry, (tuple, list)):
+                idref = entry[0]
+            elif isinstance(entry, str):
+                idref = entry
+            else:
+                idref = getattr(entry, "id", None)
+            if not idref:
+                continue
+            item = book.get_item_with_id(idref)
+            if item is not None and getattr(item, "get_type", lambda: None)() == ebooklib.ITEM_DOCUMENT:
+                items.append(item)
+        return items
+    except Exception:
+        return []
 
 
 def conv_epub(path, out_dir, cb):
@@ -27,7 +55,13 @@ def conv_epub(path, out_dir, cb):
         name = Path(path).stem
         out = _validated_output_file(Path(out_dir) / f"{name}.txt", out_dir)
         texts = []
-        items = list(book.get_items_of_type(epub.ITEM_DOCUMENT))
+        # 修复 P2-5：按 spine 取章节；回退 manifest 顺序。
+        # 修复 ebooklib==0.20 兼容：epub.ITEM_DOCUMENT 已不存在（属性移到
+        # ebooklib 包顶层），旧写法在 requirements.txt 锁定的版本上必抛
+        # AttributeError，导致 EPUB→TXT 整体不可用。
+        items = _spine_ordered_documents(book)
+        if not items:
+            items = list(book.get_items_of_type(ebooklib.ITEM_DOCUMENT))
         if not items:
             return False, "EPUB 里没有可解析的文档"
         for i, item in enumerate(items):

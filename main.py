@@ -1173,8 +1173,8 @@ class App(ttk.Window):
         }
         
         typ_name, conv_fn = conv_map[key]
-        
-        skipped_count = 0
+
+        skipped_count = ok_count = fail_count = 0
         try:
             for i, f in enumerate(files):
                 # 跳过：已是目标格式 或 与本类无关的文件
@@ -1214,6 +1214,10 @@ class App(ttk.Window):
                     ok, result = False, str(e)
                     Logger.log(f"❌ 转换异常: {Path(f).name}: {e}")
                 self.history.add(Path(f).name, typ_name, ok, result if ok else "")
+                if ok:
+                    ok_count += 1
+                else:
+                    fail_count += 1
                 Logger.log(f"{'✅' if ok else '❌'} {typ_name}: {Path(f).name}")
                 self._run_on_ui("conversion-status", lambda u=ok, n=Path(f).name: self.status.config(
                     text=f"{'完成' if u else '失败'}: {n}"))
@@ -1225,8 +1229,19 @@ class App(ttk.Window):
                 k["progress"].config(value=0),
                 self.history_tree_refresh(),
                 self._log_refresh()))
-            skip_note = f"（跳过 {skipped_count} 个已是目标格式的文件）" if skipped_count else ""
-            self.show_toast("完成", f"批量 {typ_name} 转换完成{skip_note}!\n保存至: {self.output_dir}", "success", _from_thread=True)
+            # 修复 P2-9：按成功/失败/跳过分档提示，全部失败不再弹绿色"完成"
+            counts = f"（成功 {ok_count}，失败 {fail_count}"
+            if skipped_count:
+                counts += f"，跳过 {skipped_count} 个"
+            counts += "）"
+            if ok_count == 0 and fail_count:
+                self.show_toast("转换失败", f"批量 {typ_name} 全部失败{counts}\n详情见历史/日志页",
+                                "error", _from_thread=True)
+            else:
+                note = counts if (fail_count or skipped_count) else ""
+                level = "warning" if fail_count else "success"
+                self.show_toast("完成", f"批量 {typ_name} 转换完成{note}!\n保存至: {self.output_dir}",
+                                level, _from_thread=True)
     
     def _prepare_url(self, url):
         """智能处理输入：支持裸 BV/AV 号、b23短链、完整链接、混合文本。"""
@@ -1383,7 +1398,9 @@ class App(ttk.Window):
                         ratio = min(d.get("downloaded_bytes", 0) / total, 1.0)
                         cb(lo + (hi - lo) * ratio, "%s %.0f%%" % (what, ratio * 100))
             opts = {
-                "outtmpl": str(out_dir / ("bili_tmp_%d_%s.%%(ext)s" % (uid, tag))),
+                # 目录名含 % 时必须先转义（yt-dlp 模板里字面 % 写作 %%）
+                "outtmpl": (str(out_dir).replace("%", "%%") + os.sep
+                            + ("bili_tmp_%d_%s.%%(ext)s" % (uid, tag))),
                 "quiet": True, "no_warnings": True, "noprogress": True,
                 "retries": 5, "socket_timeout": 30, "continuedl": True,
                 "concurrent_fragment_downloads": 4,
@@ -1703,7 +1720,7 @@ class App(ttk.Window):
     # 这类失败等待几秒重试一次通常就能成功
     _TRANSIENT_NET_RE = re.compile(
         r"ProxyError|RemoteDisconnected|ConnectionReset|Connection aborted|"
-        r"timed out|TimeoutError|Temporary failure|WinError 10054|WinError 10060",
+        r"timed out|timeout|TimeoutError|Temporary failure|WinError 10054|WinError 10060",
         re.IGNORECASE)
 
     @classmethod

@@ -1,5 +1,6 @@
 """Pure helpers for normalizing video URLs and configuring yt-dlp."""
 
+import os
 from pathlib import Path
 import re
 
@@ -48,8 +49,11 @@ def is_bilibili_url(url):
 def build_download_options(url, is_mp3, output_dir, ffmpeg_path=None, progress_hook=None,
                            cookiefile=None, extra_headers=None):
     """Build yt-dlp options without performing network or filesystem I/O."""
+    # outtmpl 里的字面 % 必须写成 %%：目录名含 % 时（如 D:\100%），
+    # %\t、%b 等会被 yt-dlp 当模板字段解析，轻则文件名错乱、重则整次下载失败
+    outtmpl = str(Path(output_dir)).replace("%", "%%") + os.sep + "%(title)s.%(ext)s"
     options = {
-        "outtmpl": str(Path(output_dir) / "%(title)s.%(ext)s"),
+        "outtmpl": outtmpl,
         "quiet": True,
         "no_warnings": True,
         "noprogress": True,
