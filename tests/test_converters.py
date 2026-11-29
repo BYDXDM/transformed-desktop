@@ -133,6 +133,9 @@ def mp4_env(tmp_path, monkeypatch):
             proc.cmd = cmd
             return proc
         monkeypatch.setattr(converters.subprocess, "Popen", fake_popen)
+    # conv_mp4 在 mock 的 Popen 之前会先解析 ffmpeg 路径；不给假路径时，没装 ffmpeg
+    # 的 CI 会直接返回"未找到 ffmpeg"，与本文件"绝不真实调用 ffmpeg"的约定不符。
+    monkeypatch.setattr(converters, "get_ffmpeg_path", lambda configured=None: "ffmpeg")
     return src, out_dir, holder, make_popen
 
 
