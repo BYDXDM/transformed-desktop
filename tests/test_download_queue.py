@@ -319,7 +319,7 @@ class _FakeYtdlpModule:
 @pytest.fixture
 def fake_ytdlp(monkeypatch, tmp_path):
     monkeypatch.setattr(main, "yt_dlp", _FakeYtdlpModule)
-    monkeypatch.setattr(main, "BILI_COOKIEFILE", tmp_path / "no-cookies.txt")
+    monkeypatch.setattr(main, "materialize_bili_cookiefile", lambda: None)
     monkeypatch.setattr(main.time, "sleep", lambda s: None)
     _FakeYoutubeDL.scripts = []
     _FakeYoutubeDL.instances = []
