@@ -1,6 +1,6 @@
 # Verified desktop build dependencies (Python 3.12+)
 pyinstaller==6.22.1
-ttkbootstrap==2.2.1
+ttkbootstrap==2.2.7
 pillow==12.3.0
 yt-dlp==2026.8.19
 ebooklib==0.20
