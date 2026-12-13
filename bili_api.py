@@ -1,7 +1,11 @@
 # -*- coding: utf-8 -*-
 """B站相关网络功能：外网连通性检测、歌曲搜索、扫码登录与 Cookie 管理。"""
+import base64
 import json
+import os
 import re
+import sys
+import tempfile
 import threading
 import time
 import urllib.parse
@@ -11,9 +15,14 @@ from pathlib import Path
 from app_common import Logger, _validated_output_file
 from net_guard import guarded_urlopen
 
-# B站登录凭据（仅保存在本机）：json 为主存储，netscape 供 yt-dlp 使用
+# B站登录凭据（仅保存在本机）：json 为主存储（Windows 上经 DPAPI 加密，
+# 绑定当前用户账户，拷走文件也解不开）；netscape 明文仅在 yt-dlp 下载时
+# 临时生成、用完即删，不再长期落盘。
 BILI_COOKIES_FILE = (Path.home() / ".transformed_cookies.json").resolve()
+# 旧版本长期落盘的明文 cookiefile 路径：仅用于迁移清理与退出登录删除
 BILI_COOKIEFILE = (Path.home() / ".transformed_cookies.txt").resolve()
+
+_DPAPI_ENTROPY = b"transformed-bili-cookies-v1"
 
 _FOREIGN_CACHE = {"ts": 0.0, "ok": False, "reason": "", "ttl": 0}
 _FOREIGN_CACHE_TTL = 600  # 成功结果缓存 10 分钟，避免每个外网任务都等 5 秒探测
@@ -222,17 +231,133 @@ def write_netscape_cookies(path, cookies, domain=".bilibili.com"):
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
+def _dpapi_crypt(data, encrypt):
+    """Windows DPAPI 加/解密（ctypes 调 crypt32，纯标准库）。
+
+    密文绑定当前 Windows 用户账户：文件被拷到其他机器/账户无法解密。
+    非 Windows 或调用失败返回 None，调用方回退到明文+权限收紧。
+    """
+    if sys.platform != "win32":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class DATA_BLOB(ctypes.Structure):
+            _fields_ = [("cbData", wintypes.DWORD),
+                        ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+        def _blob(raw):
+            buf = ctypes.create_string_buffer(raw, len(raw))
+            return DATA_BLOB(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+
+        crypt32 = ctypes.windll.crypt32
+        kernel32 = ctypes.windll.kernel32
+        in_blob, _in_buf = _blob(data)
+        entropy_blob, _ent_buf = _blob(_DPAPI_ENTROPY)
+        out_blob = DATA_BLOB()
+        func = crypt32.CryptProtectData if encrypt else crypt32.CryptUnprotectData
+        # CRYPTPROTECT_UI_FORBIDDEN=0x1：绝不弹 UI（后台线程调用）
+        ok = func(ctypes.byref(in_blob), None, ctypes.byref(entropy_blob),
+                  None, None, 0x1, ctypes.byref(out_blob))
+        if not ok:
+            return None
+        try:
+            return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+        finally:
+            kernel32.LocalFree(out_blob.pbData)
+    except Exception:
+        return None
+
+
+def _write_private(path, text):
+    """以仅本人可读写（0600）的方式写文件，避免明文凭据短暂以默认权限落盘。"""
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    try:
+        os.write(fd, text.encode("utf-8"))
+    finally:
+        os.close(fd)
+    try:
+        os.chmod(path, 0o600)  # 文件已存在时 os.open 的 mode 不生效，补一次收紧
+    except Exception:
+        pass
+
+
 def save_bili_cookies(cookies):
-    """保存登录凭据：json 主存储 + netscape（yt-dlp cookiefile），均在主目录内"""
-    target = _validated_output_file(BILI_COOKIES_FILE, Path.home())
-    Path(target).write_text(
-        json.dumps(cookies, indent=2, ensure_ascii=False), encoding="utf-8")
-    cookiefile = _validated_output_file(BILI_COOKIEFILE, Path.home())
-    write_netscape_cookies(cookiefile, cookies)
+    """保存登录凭据到主目录 json：Windows 上 DPAPI 加密，非 Windows 明文+0600。
+
+    不再长期写 netscape 明文（yt-dlp 用时临时生成）；旧版遗留的明文
+    cookiefile 在此一并删除，消除明文残留。
+    """
+    target = _validated_output_file(BILI_COOKIES_FILE, BILI_COOKIES_FILE.parent)
+    plain = json.dumps(cookies, ensure_ascii=False).encode("utf-8")
+    cipher = _dpapi_crypt(plain, encrypt=True)
+    if cipher is not None:
+        payload = {"v": 1, "dpapi": base64.b64encode(cipher).decode("ascii")}
+    else:
+        payload = cookies
+    _write_private(target, json.dumps(payload, indent=2, ensure_ascii=False))
+    try:
+        _validated_output_file(BILI_COOKIEFILE, BILI_COOKIEFILE.parent).unlink(missing_ok=True)
+    except Exception:
+        pass
+
+
+def load_bili_cookies():
+    """读取登录凭据 dict；未登录/损坏返回 {}。
+
+    兼容旧版明文 json：读到后自动迁移为加密存储（Windows）并删除
+    旧明文 cookiefile。
+    """
+    try:
+        data = json.loads(BILI_COOKIES_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    if "dpapi" in data:
+        try:
+            cipher = base64.b64decode(str(data["dpapi"]), validate=True)
+        except Exception:
+            return {}
+        plain = _dpapi_crypt(cipher, encrypt=False)
+        if plain is None:
+            return {}
+        try:
+            cookies = json.loads(plain.decode("utf-8"))
+        except Exception:
+            return {}
+        return cookies if isinstance(cookies, dict) else {}
+    # 旧版明文：迁移（加密重写 + 删明文 cookiefile），失败也不影响本次使用
+    try:
+        save_bili_cookies(data)
+    except Exception:
+        pass
+    return data
+
+
+def materialize_bili_cookiefile():
+    """为 yt-dlp 临时生成 netscape 明文 cookiefile，返回 Path；未登录返回 None。
+
+    调用方用完必须删除该文件。文件以 0600 创建在系统临时目录。
+    """
+    cookies = load_bili_cookies()
+    if not cookies:
+        return None
+    fd, name = tempfile.mkstemp(prefix="transformed-cookies-", suffix=".txt")
+    os.close(fd)
+    path = Path(name)
+    try:
+        write_netscape_cookies(path, cookies)
+        os.chmod(path, 0o600)
+    except Exception:
+        path.unlink(missing_ok=True)
+        return None
+    return path
 
 
 def bili_cookies_exist():
-    return BILI_COOKIES_FILE.exists() and BILI_COOKIEFILE.exists()
+    return bool(load_bili_cookies())
 
 
 def bili_logout():
@@ -245,11 +370,7 @@ def bili_logout():
 
 def bili_user_id():
     """读取已登录的 DedeUserID（未登录返回空串）"""
-    try:
-        data = json.loads(BILI_COOKIES_FILE.read_text(encoding="utf-8"))
-        return str(data.get("DedeUserID") or "")
-    except Exception:
-        return ""
+    return str(load_bili_cookies().get("DedeUserID") or "")
 
 
 _POLL_INTERVAL = 2.0
@@ -291,14 +412,10 @@ def _extract_bvid(url):
 def _bili_cookie_header():
     """API 请求用 Cookie：buvid3 + 登录凭据（如有）"""
     parts = ["buvid3=%s" % (get_buvid3_cached() or "infoc")]
-    if BILI_COOKIES_FILE.exists():
-        try:
-            data = json.loads(BILI_COOKIES_FILE.read_text(encoding="utf-8"))
-            for k in ("SESSDATA", "bili_jct", "DedeUserID"):
-                if data.get(k):
-                    parts.append("%s=%s" % (k, data[k]))
-        except Exception:
-            pass
+    data = load_bili_cookies()
+    for k in ("SESSDATA", "bili_jct", "DedeUserID"):
+        if data.get(k):
+            parts.append("%s=%s" % (k, data[k]))
     return "; ".join(parts)
 
 

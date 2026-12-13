@@ -60,7 +60,7 @@ from bili_api import (
     bili_user_id,
     generate_login_qr,
     wait_login_qr,
-    BILI_COOKIEFILE,
+    materialize_bili_cookiefile,
 )
 import converters
 
@@ -1733,6 +1733,8 @@ class App(ttk.Window):
 
         遇到瞬时网络错误自动重试一次：队列里显示为"重试中"。
         """
+        # yt-dlp 需要明文 cookiefile：临时生成（0600），下载结束即删，不长期落盘
+        cookiefile = materialize_bili_cookiefile()
         try:
             opts = build_download_options(
                 ready_url,
@@ -1740,7 +1742,7 @@ class App(ttk.Window):
                 output_dir=self.output_dir,
                 ffmpeg_path=self._ffmpeg(),
                 progress_hook=progress_hook,
-                cookiefile=BILI_COOKIEFILE if BILI_COOKIEFILE.exists() else None,
+                cookiefile=cookiefile,
                 extra_headers=bili_headers,
             )
 
@@ -1800,6 +1802,12 @@ class App(ttk.Window):
                 self.dl_prog.stop(),
                 self.dl_prog.config(value=0, mode="determinate")))
             self._queue_message("下载失败", err[:300] + hint, "error")
+        finally:
+            if cookiefile is not None:
+                try:
+                    cookiefile.unlink(missing_ok=True)
+                except Exception:
+                    pass
 
     def _fmt_speed(self, speed):
         """格式化下载速度"""
