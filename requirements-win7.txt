@@ -4,4 +4,4 @@ pyinstaller==5.13.2
 ttkbootstrap==1.10.1
 pillow==10.4.0
 yt-dlp==2024.8.6
-ebooklib==0.18
+ebooklib==0.21
