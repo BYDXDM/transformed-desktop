@@ -4,5 +4,5 @@ ttkbootstrap==2.2.1
 pillow==12.3.0
 yt-dlp==2026.8.19
 ebooklib==0.20
-tkinterdnd2==0.4.2
+tkinterdnd2==0.7.0
 qrcode==7.4.2
