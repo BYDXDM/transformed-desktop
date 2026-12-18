@@ -1,7 +1,7 @@
 # Legacy Windows 7 build dependencies (Python 3.8)
 # Keep these pins separate from requirements.txt for current Windows.
 pyinstaller==5.13.2
-ttkbootstrap==1.10.1
+ttkbootstrap==2.2.7
 pillow==10.4.0
 yt-dlp==2024.8.6
 ebooklib==0.18
