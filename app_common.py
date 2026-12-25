@@ -6,50 +6,49 @@ import threading
 from datetime import datetime
 from pathlib import Path
 
-APP_VERSION = "v1.7.0"
-UI_FONT = "Segoe UI"  # 缺字形的中文由系统字体回退，观感与 Win10 原生一致
+APP_VERSION = "v1.7.1"
+UI_FONT = "Microsoft YaHei UI"  # 统一中西文字形，避免 Segoe UI 下中文粗体回退成宋体衬线
 
 # 深浅色两套完整调色板（ui_style.apply_palette 消费）。
-# 风格基准：Windows 10 设置（Fluent）——中性灰阶 + 系统强调蓝。
-# dark = 是否深色（用于标题栏深色模式）；btn_other = 切换按钮显示的目标主题文字。
+# v1.7.1 起与 Android 端 v1.6.x 对齐：靛蓝主色 + 青绿辅助 + 干净中性底/深海军蓝底，
+# 同时保留「深海女仆工坊」侧栏与鲸鱼娘立绘品牌识别。
 # 兼容旧设置值：superhero/flatly 经 THEME_ALIASES 映射。
 PALETTES = {
     "deep": {
         "dark": True, "btn_other": "浅色模式",
-        "root": "#1f1f1f", "side": "#1f1f1f", "nav_sel": "#333333",
-        "card": "#2b2b2b", "card2": "#333333", "input": "#2b2b2b",
-        "tonal": "#333333", "tonal_hover": "#3d3d3d",
-        "border": "#383838",
-        "btn_border": "#4a4a4a", "input_border": "#5a5a5a",
-        "fg": "#ffffff", "dim": "#a6a6a6", "faint": "#767676", "ph": "#6b6b6b",
-        "accent": "#0078d7", "accent_hover": "#1a86d9", "accent_down": "#005a9e",
-        "accent_fg": "#ffffff",
-        "ok": "#6ccb5f", "warn": "#ffb900", "danger": "#ff6b6b", "info": "#4cc2ff",
-        "danger_bg": "#3c1a1e", "danger_bg_hover": "#4a2025",
-        "sel": "#0078d7", "sel_fg": "#ffffff",
-        "zebra1": "#2b2b2b", "zebra2": "#303030",
-        # 功能卡彩色徽章（Win10 磁贴风，深浅主题共用）
-        "chips": ["#00b294", "#0078d7", "#ca5010"],
-        "q_tags": {"waiting": "#a6a6a6", "downloading": "#4cc2ff",
-                   "done": "#6ccb5f", "failed": "#ff6b6b", "retrying": "#ffb900"},
+        "root": "#0D1220", "side": "#131B2E", "nav_sel": "#253052", "nav_fg": "#C7D2FE",
+        "card": "#182136", "card2": "#212C47", "input": "#131B2E",
+        "tonal": "#25304F", "tonal_hover": "#2F3C63", "tonal_fg": "#C7D2FE",
+        "border": "#253049",
+        "btn_border": "#334166", "input_border": "#36446B",
+        "fg": "#EDF0F7", "dim": "#A0AEC0", "faint": "#6E7B94", "ph": "#6E7B94",
+        "accent": "#6366F1", "accent_hover": "#818CF8", "accent_down": "#4F46E5",
+        "accent_fg": "#FFFFFF",
+        "ok": "#34D399", "warn": "#FBBF24", "danger": "#F87171", "info": "#60A5FA",
+        "danger_bg": "#3B1F2A", "danger_bg_hover": "#4C2735",
+        "sel": "#4F46E5", "sel_fg": "#FFFFFF",
+        "zebra1": "#182136", "zebra2": "#1C2640",
+        "chips": ["#14B8A6", "#6366F1", "#F59E0B"],
+        "q_tags": {"waiting": "#A0AEC0", "downloading": "#60A5FA",
+                   "done": "#34D399", "failed": "#F87171", "retrying": "#FBBF24"},
     },
     "day": {
         "dark": False, "btn_other": "深色模式",
-        "root": "#f3f3f3", "side": "#f3f3f3", "nav_sel": "#e6e6e6",
-        "card": "#ffffff", "card2": "#e9e9e9", "input": "#ffffff",
-        "tonal": "#e1e1e1", "tonal_hover": "#e5f1fb",
-        "border": "#d9d9d9",
-        "btn_border": "#adadad", "input_border": "#767676",
-        "fg": "#1a1a1a", "dim": "#5f5f5f", "faint": "#8a8a8a", "ph": "#8a8a8a",
-        "accent": "#0078d7", "accent_hover": "#1a86d9", "accent_down": "#005a9e",
-        "accent_fg": "#ffffff",
-        "ok": "#107c10", "warn": "#9a7b00", "danger": "#c50f1f", "info": "#0063b1",
-        "danger_bg": "#fde7e9", "danger_bg_hover": "#fbdcdc",
-        "sel": "#0078d7", "sel_fg": "#ffffff",
-        "zebra1": "#ffffff", "zebra2": "#f7f7f7",
-        "chips": ["#00b294", "#0078d7", "#ca5010"],
-        "q_tags": {"waiting": "#5f5f5f", "downloading": "#0063b1",
-                   "done": "#107c10", "failed": "#c50f1f", "retrying": "#9a7b00"},
+        "root": "#F5F6FA", "side": "#FFFFFF", "nav_sel": "#EEF0FF", "nav_fg": "#4F46E5",
+        "card": "#FFFFFF", "card2": "#F0F2F8", "input": "#FFFFFF",
+        "tonal": "#EEF0FF", "tonal_hover": "#E0E7FF", "tonal_fg": "#4338CA",
+        "border": "#E2E8F0",
+        "btn_border": "#CBD5E1", "input_border": "#CBD5E1",
+        "fg": "#0F172A", "dim": "#64748B", "faint": "#94A3B8", "ph": "#94A3B8",
+        "accent": "#4F46E5", "accent_hover": "#4338CA", "accent_down": "#3730A3",
+        "accent_fg": "#FFFFFF",
+        "ok": "#059669", "warn": "#B45309", "danger": "#DC2626", "info": "#2563EB",
+        "danger_bg": "#FEF2F2", "danger_bg_hover": "#FEE2E2",
+        "sel": "#E0E7FF", "sel_fg": "#1E1B4B",
+        "zebra1": "#FFFFFF", "zebra2": "#F8FAFC",
+        "chips": ["#0D9488", "#4F46E5", "#D97706"],
+        "q_tags": {"waiting": "#64748B", "downloading": "#4F46E5",
+                   "done": "#059669", "failed": "#DC2626", "retrying": "#D97706"},
     },
 }
 
@@ -57,7 +56,8 @@ PALETTES = {
 THEME_ALIASES = {"superhero": "deep", "flatly": "day", "dark": "deep", "light": "day"}
 
 # 调色板 -> ttkbootstrap 基础主题（只作底，所有样式随后被 apply_palette 覆盖）
-BASE_THEMES = {"deep": "darkly", "day": "flatly"}
+# 使用 2.x 非 legacy 主题名，避免 darkly/flatly 弃用警告
+BASE_THEMES = {"deep": "bootstrap-dark", "day": "bootstrap-light"}
 
 # 向后兼容：旧代码里的 THEMES 一律指 PALETTES
 THEMES = PALETTES

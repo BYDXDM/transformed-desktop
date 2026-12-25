@@ -30,6 +30,12 @@ pyinstaller --onefile --windowed --name transformed ^
     main.py
 ```
 
+## 界面（v1.7.1）
+
+- 配色与 Android 端统一：浅色为 `#F5F6FA` 浅灰底 + 白卡 + 靛蓝 `#4F46E5` 主色 + 青绿/琥珀点缀；深色为深海军蓝 `#0D1220`/`#182136` + 靛蓝 `#6366F1`。
+- 圆角彩色图标徽章、侧栏内缩胶囊导航（选中加粗靛蓝文字 + 左侧强调条）、微软雅黑统一中西文字体、按钮 1px 细描边实心绘制（基于 ttkbootstrap 2.x 非 legacy 底主题 + clam 实心边框布局）。
+- 修复下载页与历史页底部按钮被 `pack` 混排挤进表头行的问题；下载页双进度条左端对齐；转换页三张卡等高铺满、按钮与进度沉底对齐。
+
 ## 功能
 
 - EPUB → TXT（批量）
@@ -50,7 +56,7 @@ pyinstaller --onefile --windowed --name transformed ^
 
 - `main.py` — 主程序（单文件 UI，约 90KB）；`run.pyw` — 双击启动器（自动装依赖并启动）
 - `bili_api.py` — B站 API（搜索、直连解析、扫码登录）；`ffmpeg_tools.py` / `converters.py` / `download_options.py` — 转换与下载核心
-- `app_common.py` / `ui_style.py` / `ui_helpers.py` / `net_guard.py` — 公共逻辑、Fluent 主题、网络防护
+- `app_common.py` / `ui_style.py` / `ui_helpers.py` / `net_guard.py` — 公共逻辑、主题样式（v1.7.1 起与 Android 端对齐的靛蓝主色 + 青绿辅助配色，保留「深海女仆工坊」侧栏与鲸鱼娘立绘）、网络防护
 - `tests/` — 离线单测（pytest）；`transformed_output/` — 默认输出目录
 - `dist/` — 本地 PyInstaller 打包产物（`transformed.exe` 约 47MB + 内置 ffmpeg，可重建；2026-11-07 盘点时仍在）
 - `.github/workflows/` — `build-exe.yml`（main → Win10 exe）、`build-win7.yml`（win7 分支 → Win7 exe）

@@ -10,10 +10,17 @@ import tkinter as tk
 UI_FONT = "Microsoft YaHei UI"
 
 
+def _colorref(hex_color):
+    """#RRGGBB -> Win32 COLORREF (0x00BBGGRR)。"""
+    h = str(hex_color).lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return (b << 16) | (g << 8) | r
+
+
 def apply_palette(style, win, pal):
-    """把调色板应用到 ttk.Style（可在主题切换时反复调用）。Win10 Fluent 风格。"""
+    """把调色板应用到 ttk.Style（可在主题切换时反复调用）。靛蓝现代风格。"""
     f = (UI_FONT, 9)
-    fs = (UI_FONT, 8)
+    fs = (UI_FONT, 9)
 
     # ---- 全局默认 ----
     style.configure(".", background=pal["root"], foreground=pal["fg"],
@@ -39,44 +46,59 @@ def apply_palette(style, win, pal):
     ):
         style.configure(name, foreground=fg, background=bg, font=font)
 
-    # ---- 按钮（Win10：方形 + 1px 边框，悬停变浅蓝） ----
-    def _btn(name, bg, fg, hov, down, border, hov_border):
+    # 原生 Button.border + relief="solid" 才能画出纯色底的 1px 均匀细描边
+    # （clam 下 relief="flat" 不画边框，ttkbootstrap 图片按钮会忽略自定义底色）
+    _btn_layout = [
+        ("Button.border", {"sticky": "nswe", "children": [
+            ("Button.padding", {"sticky": "nswe", "children": [
+                ("Button.label", {"sticky": "nswe"})
+            ]})
+        ]})
+    ]
+
+    # ---- 按钮（细边框、扁平纯色、禁用态柔和） ----
+    def _btn(name, bg, fg, hov, down, border, hov_border, disabled_bg=None):
+        disabled_bg = disabled_bg or bg
+        style.layout(name, _btn_layout)
         style.configure(name, background=bg, foreground=fg, borderwidth=1,
-                        relief="flat", focusthickness=0, focuscolor=bg,
+                        relief="solid", focusthickness=0, focuscolor=bg,
                         padding=(14, 6), font=f, anchor="center",
-                        bordercolor=border, lightcolor=bg, darkcolor=bg)
+                        bordercolor=border, lightcolor=border, darkcolor=border)
         style.map(name,
-                  background=[("disabled", bg), ("pressed", down), ("active", hov)],
+                  background=[("disabled", disabled_bg), ("pressed", down), ("active", hov)],
                   bordercolor=[("disabled", border), ("pressed", hov_border),
                                ("active", hov_border)],
-                  foreground=[("disabled", pal["faint"]), ("active", fg)],
-                  lightcolor=[("!disabled", bg)], darkcolor=[("!disabled", bg)],
+                  lightcolor=[("disabled", border), ("pressed", hov_border),
+                              ("active", hov_border), ("!disabled", border)],
+                  darkcolor=[("disabled", border), ("pressed", hov_border),
+                             ("active", hov_border), ("!disabled", border)],
+                  foreground=[("disabled", pal["faint"]), ("!disabled", fg)],
                   focuscolor=[("focus", bg)])
 
     _btn("Accent.TButton", pal["accent"], pal["accent_fg"],
          pal["accent_hover"], pal["accent_down"],
-         pal["accent"], pal["accent_hover"])
-    _btn("Tonal.TButton", pal["tonal"], pal["fg"],
+         pal["accent"], pal["accent_hover"], disabled_bg=pal["card2"])
+    _btn("Tonal.TButton", pal["tonal"], pal["tonal_fg"],
          pal["tonal_hover"], pal["tonal_hover"],
-         pal["btn_border"], pal["accent"])
+         pal["tonal"], pal["accent"])
     _btn("Ghost.TButton", pal["card"], pal["fg"],
-         pal["card2"], pal["card2"], pal["card"], pal["card2"])
-    _btn("SideGhost.TButton", pal["side"], pal["fg"],
-         pal["card2"], pal["card2"], pal["side"], pal["card2"])
+         pal["card2"], pal["card2"], pal["btn_border"], pal["accent"])
+    _btn("SideGhost.TButton", pal["side"], pal["dim"],
+         pal["card2"], pal["card2"], pal["border"], pal["btn_border"])
     _btn("Danger.TButton", pal["danger_bg"], pal["danger"],
          pal["danger_bg_hover"], pal["danger_bg_hover"],
          pal["danger_bg"], pal["danger"])
 
-    # 小号按钮变体（继承各基础按钮的配色，只改内边距和字号）
+    # 小号按钮变体（继承各基础按钮的配色，只改内边距）
     for base in ("Accent.TButton", "Tonal.TButton", "Ghost.TButton",
                  "SideGhost.TButton", "Danger.TButton"):
         style.configure("Small." + base, padding=(10, 4), font=fs)
 
-    # ---- 输入框（Win10 文本框：灰边框，聚焦变强调色） ----
+    # ---- 输入框（1px 细边框，聚焦强调色） ----
     style.configure("TEntry", fieldbackground=pal["input"], foreground=pal["fg"],
                     insertcolor=pal["fg"], bordercolor=pal["input_border"],
                     lightcolor=pal["input_border"], darkcolor=pal["input_border"],
-                    padding=(8, 5))
+                    borderwidth=1, relief="flat", padding=(10, 6))
     style.map("TEntry",
               bordercolor=[("focus", pal["accent"])],
               lightcolor=[("focus", pal["accent"])],
@@ -87,7 +109,7 @@ def apply_palette(style, win, pal):
     style.configure("TCombobox", fieldbackground=pal["input"], foreground=pal["fg"],
                     background=pal["card2"], arrowcolor=pal["dim"],
                     bordercolor=pal["input_border"], lightcolor=pal["input_border"],
-                    darkcolor=pal["input_border"], padding=(6, 4), arrowsize=12)
+                    darkcolor=pal["input_border"], borderwidth=1, padding=(8, 4), arrowsize=12)
     style.map("TCombobox",
               fieldbackground=[("readonly", pal["input"]), ("focus", pal["input"]),
                                ("disabled", pal["input"])],
@@ -105,22 +127,20 @@ def apply_palette(style, win, pal):
     win.option_add("*TCombobox*Listbox.relief", "flat")
     win.option_add("*TCombobox*Listbox.borderWidth", 0)
 
-    # ---- 树状列表（Win10 列表：无框、选中整行强调色） ----
+    # ---- 树状列表（行高舒展、表头与卡片同系底色、选中色柔和） ----
     style.configure("Treeview", background=pal["card"], fieldbackground=pal["card"],
-                    foreground=pal["fg"], rowheight=30, font=f, borderwidth=0,
+                    foreground=pal["fg"], rowheight=34, font=f, borderwidth=0,
                     relief="flat")
     style.map("Treeview",
               background=[("selected", pal["sel"])],
               foreground=[("selected", pal["sel_fg"])])
-    style.configure("Treeview.Heading", background=pal["root"], foreground=pal["dim"],
-                    font=fs, relief="flat", borderwidth=0, padding=(6, 5))
+    style.configure("Treeview.Heading", background=pal["card2"], foreground=pal["dim"],
+                    font=(UI_FONT, 9, "bold"), relief="flat", borderwidth=0, padding=(8, 7))
     style.map("Treeview.Heading",
-              background=[("active", pal["root"])],
+              background=[("active", pal["card2"])],
               foreground=[("active", pal["fg"])])
 
-    # ---- 进度条（Win10：细条） ----
-    # ttkbootstrap 的进度条填充是按主题色烘焙的图片元素，background 不生效；
-    # 先把 trough/pbar 元素换成 clam 主题的纯色元素，颜色才可控。
+    # ---- 进度条（细条纯色） ----
     for part in ("trough", "pbar"):
         for orient in ("Horizontal", "Vertical"):
             try:
@@ -129,10 +149,9 @@ def apply_palette(style, win, pal):
                 pass
 
     def _bar(name, color):
-        # lightcolor/darkcolor 是立体描边色：与 trough 同色保持扁平
         style.configure(name, background=color, troughcolor=pal["card2"],
                         bordercolor=pal["card2"], lightcolor=pal["card2"],
-                        darkcolor=pal["card2"], thickness=6)
+                        darkcolor=pal["card2"], thickness=7)
         style.map(name,
                   background=[("!disabled", color)],
                   lightcolor=[("!disabled", pal["card2"])],
@@ -144,22 +163,22 @@ def apply_palette(style, win, pal):
 
     # ---- 其他 ----
     style.configure("TSeparator", background=pal["border"])
-    style.configure("TScrollbar", background=pal["card2"], troughcolor=pal["root"],
-                    bordercolor=pal["root"], arrowcolor=pal["dim"], relief="flat",
-                    arrowsize=11, gripcount=0)
+    style.configure("TScrollbar", background=pal["btn_border"], troughcolor=pal["card"],
+                    bordercolor=pal["card"], lightcolor=pal["card"], darkcolor=pal["card"],
+                    arrowcolor=pal["dim"], relief="flat", arrowsize=10, gripcount=0)
     style.map("TScrollbar",
-              background=[("active", pal["border"]), ("pressed", pal["accent"])],
+              background=[("active", pal["faint"]), ("pressed", pal["accent"])],
               arrowcolor=[("active", pal["fg"])])
     style.configure("TLabelframe", background=pal["root"], borderwidth=0)
     style.configure("TLabelframe.Label", background=pal["root"],
                     foreground=pal["dim"], font=fs)
 
-    # ---- 胶囊单选（Win10 开关：未选=标准按钮，选中=强调色填充） ----
+    # ---- 胶囊单选（未选=柔和浅底，选中=靛蓝填充） ----
     style.layout("Chip.TRadiobutton", [
         ("Radiobutton.padding", {"children":
             [("Radiobutton.label", {"sticky": "nswe"})], "sticky": "nswe"})])
-    style.configure("Chip.TRadiobutton", background=pal["card2"], foreground=pal["fg"],
-                    font=fs, anchor="center", padding=(12, 4), borderwidth=1,
+    style.configure("Chip.TRadiobutton", background=pal["card2"], foreground=pal["dim"],
+                    font=fs, anchor="center", padding=(14, 6), borderwidth=1,
                     relief="flat", focuscolor=pal["card2"],
                     bordercolor=pal["card2"], lightcolor=pal["card2"],
                     darkcolor=pal["card2"])
@@ -169,21 +188,46 @@ def apply_palette(style, win, pal):
               bordercolor=[("selected", pal["accent"]), ("active", pal["accent"])])
 
 
-def style_titlebar(win, dark):
-    """Windows 深色标题栏 + 方角（Win10 Fluent 不做圆角）。失败静默。"""
+def style_titlebar(win, dark, pal=None):
+    """标题栏配色与深色模式（Win11 额外支持圆角与标题栏颜色）。失败静默，不抢焦点。"""
     if not win.winfo_exists():
         return
     try:
         import sys
         if sys.platform != "win32":
             return
-        hwnd = ctypes.windll.user32.GetParent(win.winfo_id())
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+        user32.GetParent.argtypes = [ctypes.c_void_p]
+        user32.GetParent.restype = ctypes.c_void_p
+        user32.SetWindowPos.argtypes = [ctypes.c_void_p, ctypes.c_void_p] + [ctypes.c_int] * 4 + [ctypes.c_uint]
+        user32.SetWindowPos.restype = ctypes.c_int
+        hwnd = user32.GetParent(win.winfo_id())
         if not hwnd:
             return
-        dwm = ctypes.windll.dwmapi
-        for attr, val in ((20, 1 if dark else 0),   # DWMWA_USE_IMMERSIVE_DARK_MODE
-                          (33, 1)):                  # DWMWA_WINDOW_CORNER_PREFERENCE = DO_NOT_ROUND
+        import platform
+        try:
+            build = int(platform.version().split(".")[2])
+        except Exception:
+            build = sys.getwindowsversion().build
+        dwm = ctypes.WinDLL("dwmapi", use_last_error=True)
+        dwm.DwmSetWindowAttribute.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                             ctypes.c_void_p, ctypes.c_uint]
+        dwm.DwmSetWindowAttribute.restype = ctypes.c_long
+
+        def _set(attr, val):
             v = ctypes.c_int(val)
-            dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+            return dwm.DwmSetWindowAttribute(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v))
+
+        if _set(20, 1 if dark else 0) != 0 and build < 22000:
+            _set(19, 1 if dark else 0)  # 老版本 Win10 的深色标题栏属性号
+
+        if build >= 22000:  # Win11 专属：圆角窗口与标题栏/边框色贴合调色板
+            _set(33, 2)
+            if pal:
+                for attr, key in ((34, "border"), (35, "titlebar"), (36, "fg")):
+                    hex_c = pal.get("titlebar", pal["side"]) if key == "titlebar" else pal[key]
+                    _set(attr, _colorref(hex_c))
+        # 强制重绘非客户区，NOACTIVATE 保证不抢前台焦点
+        user32.SetWindowPos(hwnd, 0, 0, 0, 0, 0, 0x0001 | 0x0002 | 0x0004 | 0x0010 | 0x0020)
     except Exception:
         pass

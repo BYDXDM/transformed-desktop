@@ -161,7 +161,7 @@ class App(ttk.Window):
 
         self._build_ui()
         self._apply_theme_colors()
-        ui_style.style_titlebar(self, dark=self._theme_colors()["dark"])
+        ui_style.style_titlebar(self, dark=self._theme_colors()["dark"], pal=self._theme_colors())
         self._setup_dragdrop()
         self._update_bili_btn()
         self.protocol("WM_DELETE_WINDOW", self._on_close)
@@ -350,23 +350,27 @@ class App(ttk.Window):
         return f
 
     def _chip(self, parent, glyph, color, size=40, icon=15):
-        """Win10 磁贴风彩色图标徽章（固定品牌色，不随主题变化）"""
-        c = tk.Frame(parent, width=size, height=size, bg=color)
-        c.pack_propagate(False)
-        g = tk.Label(c, text=glyph, font=("Segoe MDL2 Assets", icon),
-                     bg=color, fg="#ffffff")
-        g.place(relx=0.5, rely=0.5, anchor="center")
+        """圆角彩色图标徽章（Canvas 自绘圆角底 + 白色 MDL2 字形，随卡片底色自动换底）"""
+        c = tk.Canvas(parent, width=size, height=size, bg=self._theme_colors()["card"],
+                      highlightthickness=0, bd=0)
+        r = max(6, size // 4)
+        pts = [r, 0, size - r, 0, size, 0, size, r, size, size - r, size, size,
+               size - r, size, r, size, 0, size, 0, size - r, 0, r, 0, 0]
+        c.create_polygon(pts, smooth=True, splinesteps=12, fill=color, outline="")
+        c.create_text(size / 2, size / 2, text=glyph,
+                      font=("Segoe MDL2 Assets", icon), fill="#ffffff")
+        self._tk_recolor.append((c, ("frame", "card")))
         return c
 
     def _page_header(self, parent, title, subtitle=""):
-        """页面大标题（Win10 设置页风格）"""
+        """页面大标题（统一微软雅黑，避免中文衬线回退）"""
         row = self._tframe(parent, "root")
-        row.pack(fill=X, pady=(0, 12))
-        self._tlabel(row, title, (UI_FONT, 19, "bold"),
+        row.pack(fill=X, pady=(0, 14))
+        self._tlabel(row, title, (UI_FONT, 18, "bold"),
                      fg="fg", bg="root").pack(anchor=W)
         if subtitle:
             self._tlabel(row, subtitle, (UI_FONT, 9),
-                         fg="dim", bg="root").pack(anchor=W, pady=(2, 0))
+                         fg="dim", bg="root").pack(anchor=W, pady=(3, 0))
         return row
 
     def _build_ui(self):
@@ -390,7 +394,7 @@ class App(ttk.Window):
 
         side = self._tframe(body, "side")
         side.pack(side=LEFT, fill=Y)
-        side.configure(width=228)
+        side.configure(width=236)
         side.pack_propagate(False)
 
         # 侧栏与内容之间的 1px 分隔线（Win10 NavigationView 样式）
@@ -406,7 +410,7 @@ class App(ttk.Window):
         self._tlabel(logo, f"深海女仆工坊 · {APP_VERSION}", (UI_FONT, 8),
                      fg="faint", bg="side").pack(anchor=W, pady=(2, 0))
 
-        # 导航（Win10 NavigationView：选中项左侧 3px 强调条，MDL2 图标）
+        # 导航（内缩圆角胶囊底 + 左侧强调条 + 选中靛蓝文字）
         self._page = "convert"
         self._nav_rows = {}
         for value, glyph, text in (
@@ -416,13 +420,13 @@ class App(ttk.Window):
             ("log", "\uE8FD", "运行日志"),
         ):
             row = tk.Frame(side, bg=pal["side"], cursor="hand2")
-            row.pack(fill=X)
+            row.pack(fill=X, padx=10, pady=2)
             pill = tk.Frame(row, width=3, bg=pal["accent"])
-            icon = tk.Label(row, text=glyph, font=("Segoe MDL2 Assets", 10),
+            icon = tk.Label(row, text=glyph, font=("Segoe MDL2 Assets", 11),
                             bg=pal["side"], fg=pal["dim"])
             label = tk.Label(row, text=text, font=(UI_FONT, 10),
                              bg=pal["side"], fg=pal["fg"])
-            icon.pack(side=LEFT, padx=(20, 10), pady=9)
+            icon.pack(side=LEFT, padx=(14, 10), pady=10)
             label.pack(side=LEFT)
             for w in (row, icon, label):
                 w.bind("<Button-1>", lambda e, v=value: self._switch_page(v))
@@ -455,7 +459,7 @@ class App(ttk.Window):
                               ("download", self._page_download),
                               ("history", self._page_history),
                               ("log", self._page_log)):
-            page = ttk.Frame(wrap, style="TFrame", padding=(22, 18, 22, 12))
+            page = ttk.Frame(wrap, style="TFrame", padding=(24, 20, 24, 14))
             page.grid(row=0, column=0, sticky="nsew")
             builder(page)
             self._pages[name] = page
@@ -483,7 +487,8 @@ class App(ttk.Window):
                 bg = pal["side"]
             row.config(bg=bg)
             icon.config(bg=bg, fg=pal["accent"] if sel else pal["dim"])
-            label.config(bg=bg, fg=pal["fg"])
+            label.config(bg=bg, fg=pal["nav_fg"] if sel else pal["fg"],
+                         font=(UI_FONT, 10, "bold") if sel else (UI_FONT, 10))
             pill.config(bg=pal["accent"])
             if sel:
                 pill.pack(side=LEFT, fill=Y)
@@ -495,13 +500,35 @@ class App(ttk.Window):
         self._page_header(parent, "格式转换",
                           "选择文件或直接拖进窗口，批量转换为常见格式")
 
+        chips = self._theme_colors()["chips"]
+        # 输出目录横幅先以 side=BOTTOM 占住底部，再让三列卡片区吃剩余空间，排版确定不互相挤压
+        banner = self._card(parent)
+        banner.pack(fill=X, side=BOTTOM)
+        b = self._tframe(banner, "card")
+        b.pack(fill=X, padx=18, pady=14)
+        self._chip(b, "\uE8B7", chips[0], size=36, icon=14).pack(side=LEFT, padx=(0, 12))
+        brow = self._tframe(b, "card")
+        brow.pack(fill=X, side=LEFT, expand=True)
+        self._tlabel(brow, "输出目录", (UI_FONT, 10, "bold"),
+                     fg="fg", bg="card").pack(anchor=W)
+        self._output_path_lbl = self._tlabel(brow, self.output_dir, (UI_FONT, 9),
+                                             fg="dim", bg="card")
+        self._output_path_lbl.pack(anchor=W, pady=(2, 0))
+        self._tlabel(brow, "支持把文件直接拖进窗口，按扩展名自动归类到对应卡片",
+                     (UI_FONT, 8), fg="faint", bg="card").pack(anchor=W, pady=(2, 0))
+        Button(b, text="打开文件夹", style="Accent.Small.TButton",
+               command=self._open_output_folder).pack(side=RIGHT, padx=(8, 0))
+        Button(b, text="更改目录", style="Ghost.Small.TButton",
+               command=self._set_output).pack(side=RIGHT)
+        Button(b, text="ffmpeg 路径", style="Ghost.Small.TButton",
+               command=self._set_ffmpeg_path).pack(side=RIGHT, padx=(0, 8))
+
         grid = ttk.Frame(parent, style="TFrame")
-        grid.pack(fill=BOTH, expand=True)
+        grid.pack(fill=BOTH, expand=True, pady=(0, 14))
         for i in range(3):
             grid.grid_columnconfigure(i, weight=1, uniform="conv")
-        grid.grid_rowconfigure(1, weight=1)
+        grid.grid_rowconfigure(0, weight=1)
 
-        chips = self._theme_colors()["chips"]
         self._make_converter_card(grid, 0, "EPUB → TXT", "epub", "\uE838", chips[0],
             "选择 EPUB 电子书，批量转换为纯文本",
             ".epub  →  .txt",
@@ -519,28 +546,6 @@ class App(ttk.Window):
             ".webp .png .jpg .gif .bmp .tiff  →  .jpg",
             lambda: self._pick("webp", [("图片", "*.webp *.png *.jpg *.jpeg *.gif *.bmp *.tiff")]),
             lambda: self._convert("webp"))
-
-        # 底部输出目录横幅（同时填满页面留白）
-        banner = self._card(parent)
-        banner.pack(fill=X, side=BOTTOM, pady=(12, 0))
-        b = self._tframe(banner, "card")
-        b.pack(fill=X, padx=16, pady=12)
-        self._chip(b, "\uE838", chips[0], size=32, icon=12).pack(side=LEFT, padx=(0, 12))
-        brow = self._tframe(b, "card")
-        brow.pack(fill=X, side=LEFT, expand=True)
-        self._tlabel(brow, "输出目录", (UI_FONT, 10, "bold"),
-                     fg="fg", bg="card").pack(anchor=W)
-        self._output_path_lbl = self._tlabel(brow, self.output_dir, (UI_FONT, 8),
-                                             fg="dim", bg="card")
-        self._output_path_lbl.pack(anchor=W, pady=(2, 0))
-        self._tlabel(brow, "支持把文件直接拖进窗口，按扩展名自动归类到对应卡片",
-                     (UI_FONT, 8), fg="faint", bg="card").pack(anchor=W, pady=(2, 0))
-        Button(b, text="打开文件夹", style="Accent.Small.TButton",
-               command=self._open_output_folder).pack(side=RIGHT, padx=(8, 0))
-        Button(b, text="更改目录", style="Ghost.Small.TButton",
-               command=self._set_output).pack(side=RIGHT)
-        Button(b, text="ffmpeg 路径", style="Ghost.Small.TButton",
-               command=self._set_ffmpeg_path).pack(side=RIGHT, padx=(0, 8))
 
     # ---- 页面：视频下载 ----
     def _page_download(self, parent):
@@ -605,14 +610,14 @@ class App(ttk.Window):
                         style="Chip.TRadiobutton").pack(side=LEFT)
         Radiobutton(brow, text="MP3 音频", variable=self.dl_type, value="mp3",
                         style="Chip.TRadiobutton").pack(side=LEFT, padx=(6, 12))
-        Button(brow, text="粘贴", style="Ghost.Small.TButton",
-                   command=self._paste_from_clipboard).pack(side=LEFT)
+        Button(brow, text="粘贴", style="Ghost.TButton",
+                   command=self._paste_from_clipboard).pack(side=LEFT, padx=(0, 0))
 
-        Button(brow, text="打开文件夹", style="Ghost.Small.TButton",
+        Button(brow, text="打开文件夹", style="Ghost.TButton",
                    command=self._open_output_folder).pack(side=RIGHT, padx=(8, 0))
-        Button(brow, text="添加到队列", style="Tonal.Small.TButton",
+        Button(brow, text="添加到队列", style="Tonal.TButton",
                    command=self._start_dl).pack(side=RIGHT, padx=(8, 0))
-        Button(brow, text="开始下载", style="Accent.Small.TButton",
+        Button(brow, text="开始下载", style="Accent.TButton",
                    command=self._start_queue).pack(side=RIGHT)
 
         # --- 下载队列 ---
@@ -620,26 +625,24 @@ class App(ttk.Window):
         p_card = self._card(parent)
         p_card.pack(fill=X, side=BOTTOM)
         p = self._tframe(p_card, "card")
-        p.pack(fill=X, padx=16, pady=12)
-        prow = self._tframe(p, "card")
-        prow.pack(fill=X)
-        self.dl_total_label = ttk.Label(prow, text="总进度: 0/0", style="CardDim.TLabel")
-        self.dl_total_label.pack(side=LEFT, padx=(0, 12))
-        self.dl_total_prog = Progressbar(prow, mode="determinate",
+        p.pack(fill=X, padx=18, pady=14)
+        self.dl_total_label = ttk.Label(p, text="总进度: 0/0", style="CardDim.TLabel")
+        self.dl_total_prog = Progressbar(p, mode="determinate",
                                          style="Ok.Horizontal.TProgressbar")
-        self.dl_total_prog.pack(side=LEFT, fill=X, expand=True)
-        prow2 = self._tframe(p, "card")
-        prow2.pack(fill=X, pady=(8, 0))
-        self.dl_stat = ttk.Label(prow2, text="", style="CardDim.TLabel")
-        self.dl_stat.pack(side=LEFT, padx=(0, 12))
-        self.dl_prog = Progressbar(prow2, mode="determinate",
+        self.dl_stat = ttk.Label(p, text="当前任务: 空闲", style="CardDim.TLabel")
+        self.dl_prog = Progressbar(p, mode="determinate",
                                    style="Horizontal.TProgressbar")
-        self.dl_prog.pack(side=LEFT, fill=X, expand=True)
+        # grid 两列布局让两根进度条左端对齐，标签文字再长也不挤压进度条
+        for r_idx, (lbl, bar) in enumerate(((self.dl_total_label, self.dl_total_prog),
+                                            (self.dl_stat, self.dl_prog))):
+            lbl.grid(row=r_idx, column=0, sticky="w", padx=(0, 14), pady=(2 if r_idx else 0, 0))
+            bar.grid(row=r_idx, column=1, sticky="ew", pady=(2 if r_idx else 0, 0))
+        p.grid_columnconfigure(1, weight=1)
 
         q_card = self._card(parent)
         q_card.pack(fill=BOTH, expand=True, pady=(0, 12))
         q = self._tframe(q_card, "card")
-        q.pack(fill=BOTH, expand=True, padx=16, pady=12)
+        q.pack(fill=BOTH, expand=True, padx=18, pady=14)
         qrow = self._tframe(q, "card")
         qrow.pack(fill=X)
         self._tlabel(qrow, "下载队列", (UI_FONT, 10, "bold"),
@@ -647,21 +650,45 @@ class App(ttk.Window):
         self._tlabel(qrow, "双击失败项查看错误 · 双击完成项打开文件 · Delete 删除",
                      (UI_FONT, 8), fg="faint", bg="card").pack(side=RIGHT, padx=8)
 
+        # 工具栏在表格下方独立成行；树与滚动条放进独立容器，避免 side=LEFT 与后续 side=TOP 混排串行
+        q_btns = self._tframe(q, "card")
+        q_btns.pack(fill=X, side=BOTTOM, pady=(10, 0))
+        Button(q_btns, text="上移", style="Ghost.Small.TButton",
+                   command=lambda: self._queue_move(-1)).pack(side=LEFT, padx=(0, 6))
+        Button(q_btns, text="下移", style="Ghost.Small.TButton",
+                   command=lambda: self._queue_move(1)).pack(side=LEFT, padx=(0, 6))
+        Button(q_btns, text="重试选中", style="Ghost.Small.TButton",
+                   command=self._queue_retry_selected).pack(side=LEFT, padx=(0, 6))
+        Button(q_btns, text="删除选中", style="Ghost.Small.TButton",
+                   command=self._queue_delete_selected).pack(side=LEFT)
+        Button(q_btns, text="清空队列", style="Danger.Small.TButton",
+                   command=self._queue_clear).pack(side=RIGHT)
+        par_wrap = self._tframe(q_btns, "card")
+        par_wrap.pack(side=RIGHT, padx=(0, 14))
+        ttk.Label(par_wrap, text="并发", style="CardDim.TLabel").pack(side=LEFT, padx=(0, 6))
+        self.parallel_var = tk.StringVar(value=str(self.max_parallel))
+        parallel_box = ttk.Combobox(par_wrap, textvariable=self.parallel_var,
+                                    values=("1", "2", "3"), width=3, state="readonly")
+        parallel_box.pack(side=LEFT)
+        parallel_box.bind("<<ComboboxSelected>>", self._on_parallel_change)
+
+        tree_wrap = self._tframe(q, "card")
+        tree_wrap.pack(fill=BOTH, expand=True, pady=(10, 0))
         q_cols = ("idx", "status", "name", "progress")
-        self.queue_tree = ttk.Treeview(q, columns=q_cols, show="headings",
+        self.queue_tree = ttk.Treeview(tree_wrap, columns=q_cols, show="headings",
                                        height=5, selectmode="extended")
         self.queue_tree.heading("idx", text="#")
         self.queue_tree.heading("status", text="状态")
         self.queue_tree.heading("name", text="文件名 / URL")
         self.queue_tree.heading("progress", text="进度")
-        self.queue_tree.column("idx", width=40, anchor=CENTER, stretch=False)
-        self.queue_tree.column("status", width=96, anchor=CENTER, stretch=False)
+        self.queue_tree.column("idx", width=44, anchor=CENTER, stretch=False)
+        self.queue_tree.column("status", width=100, anchor=CENTER, stretch=False)
         self.queue_tree.column("name", width=320)
         self.queue_tree.column("progress", width=90, anchor=CENTER, stretch=False)
-        q_scroll = ttk.Scrollbar(q, command=self.queue_tree.yview)
+        q_scroll = ttk.Scrollbar(tree_wrap, command=self.queue_tree.yview)
         self.queue_tree.configure(yscrollcommand=q_scroll.set)
-        self.queue_tree.pack(side=LEFT, fill=BOTH, expand=True, pady=(10, 0))
-        q_scroll.pack(side=RIGHT, fill=Y, pady=(10, 0))
+        q_scroll.pack(side=RIGHT, fill=Y)
+        self.queue_tree.pack(side=LEFT, fill=BOTH, expand=True)
         # 键盘 Delete 删除；双击失败行看错误详情，双击完成行直接打开文件
         self.queue_tree.bind("<Delete>", lambda e: self._queue_delete_selected())
         self.queue_tree.bind("<Double-1>", self._on_queue_double_click)
@@ -676,25 +703,6 @@ class App(ttk.Window):
         self._queue_menu.add_command(label="删除选中", command=self._queue_delete_selected)
         self.queue_tree.bind("<Button-3>", self._show_queue_menu)  # 右键
         self._tk_recolor.append((self._queue_menu, ("menu",)))
-
-        q_btns = self._tframe(q, "card")
-        q_btns.pack(fill=X, pady=(8, 0))
-        Button(q_btns, text="上移", style="Ghost.Small.TButton",
-                   command=lambda: self._queue_move(-1)).pack(side=LEFT, padx=(0, 4))
-        Button(q_btns, text="下移", style="Ghost.Small.TButton",
-                   command=lambda: self._queue_move(1)).pack(side=LEFT, padx=4)
-        Button(q_btns, text="重试选中", style="Ghost.Small.TButton",
-                   command=self._queue_retry_selected).pack(side=LEFT, padx=4)
-        Button(q_btns, text="删除选中", style="Ghost.Small.TButton",
-                   command=self._queue_delete_selected).pack(side=LEFT, padx=4)
-        ttk.Label(q_btns, text="并发", style="CardDim.TLabel").pack(side=RIGHT, padx=(10, 4))
-        self.parallel_var = tk.StringVar(value=str(self.max_parallel))
-        parallel_box = ttk.Combobox(q_btns, textvariable=self.parallel_var,
-                                    values=("1", "2", "3"), width=3, state="readonly")
-        parallel_box.pack(side=RIGHT)
-        parallel_box.bind("<<ComboboxSelected>>", self._on_parallel_change)
-        Button(q_btns, text="清空队列", style="Danger.Small.TButton",
-                   command=self._queue_clear).pack(side=RIGHT, padx=(16, 10))
 
 
     # ---- 页面：历史记录 ----
@@ -715,34 +723,37 @@ class App(ttk.Window):
         self._history_count_lbl = ttk.Label(hrow, text="", style="CardDim.TLabel")
         self._history_count_lbl.pack(side=RIGHT)
 
-        cols = ("time", "file", "type", "status")
-        self.tree = ttk.Treeview(w, columns=cols, show="headings",
-                                 selectmode="extended")
-        self.tree.heading("time", text="时间")
-        self.tree.heading("file", text="文件")
-        self.tree.heading("type", text="类型")
-        self.tree.heading("status", text="状态")
-        self.tree.column("time", width=100, anchor=CENTER, stretch=False)
-        self.tree.column("file", width=200)
-        self.tree.column("type", width=80, anchor=CENTER, stretch=False)
-        self.tree.column("status", width=50, anchor=CENTER, stretch=False)
-        scroll = ttk.Scrollbar(w, command=self.tree.yview)
-        self.tree.configure(yscrollcommand=scroll.set)
-        self.tree.pack(side=LEFT, fill=BOTH, expand=True)
-        scroll.pack(side=RIGHT, fill=Y)
-        self.tree.bind("<Control-a>", self._history_select_all_visible)
-        self.tree.bind("<Control-A>", self._history_select_all_visible)
-        self.tree.bind("<Delete>", lambda event: self._history_delete_selected())
-        self.tree.bind("<Double-1>", self._on_history_double_click)
-
+        # 底部操作栏先占住底部，表格容器再吃剩余空间，避免按钮挤进表头行
         btm = self._tframe(w, "card")
-        btm.pack(fill=X, pady=(10, 0))
+        btm.pack(fill=X, side=BOTTOM, pady=(10, 0))
         Button(btm, text="全选当前", style="Ghost.Small.TButton",
                    command=self._history_select_all_visible).pack(side=LEFT)
         Button(btm, text="清空全部", style="Danger.Small.TButton",
                    command=self._history_clear).pack(side=RIGHT)
         Button(btm, text="删除选中", style="Tonal.Small.TButton",
                    command=self._history_delete_selected).pack(side=RIGHT, padx=(0, 10))
+
+        tree_wrap = self._tframe(w, "card")
+        tree_wrap.pack(fill=BOTH, expand=True)
+        cols = ("time", "file", "type", "status")
+        self.tree = ttk.Treeview(tree_wrap, columns=cols, show="headings",
+                                 selectmode="extended")
+        self.tree.heading("time", text="时间")
+        self.tree.heading("file", text="文件")
+        self.tree.heading("type", text="类型")
+        self.tree.heading("status", text="状态")
+        self.tree.column("time", width=120, anchor=CENTER, stretch=False)
+        self.tree.column("file", width=200)
+        self.tree.column("type", width=100, anchor=CENTER, stretch=False)
+        self.tree.column("status", width=80, anchor=CENTER, stretch=False)
+        scroll = ttk.Scrollbar(tree_wrap, command=self.tree.yview)
+        self.tree.configure(yscrollcommand=scroll.set)
+        scroll.pack(side=RIGHT, fill=Y)
+        self.tree.pack(side=LEFT, fill=BOTH, expand=True)
+        self.tree.bind("<Control-a>", self._history_select_all_visible)
+        self.tree.bind("<Control-A>", self._history_select_all_visible)
+        self.tree.bind("<Delete>", lambda event: self._history_delete_selected())
+        self.tree.bind("<Double-1>", self._on_history_double_click)
 
         self.history_tree_refresh()
 
@@ -770,7 +781,9 @@ class App(ttk.Window):
         self._tk_recolor.append((box, ("frameb", "input")))
         box.pack(fill=BOTH, expand=True)
         self.log_text = tk.Text(box, height=15, font=("Consolas", 9), wrap=tk.WORD,
-                                relief=tk.FLAT, borderwidth=0, padx=10, pady=8)
+                                relief=tk.FLAT, borderwidth=0, padx=12, pady=10,
+                                spacing3=2, bg=pal["input"], fg=pal["fg"],
+                                insertbackground=pal["fg"])
         sb = ttk.Scrollbar(box, command=self.log_text.yview)
         self.log_text.configure(yscrollcommand=sb.set)
         sb.pack(side=RIGHT, fill=Y)
@@ -789,22 +802,42 @@ class App(ttk.Window):
 
     def _make_converter_card(self, parent, col, title, key, icon, chip, desc, exts,
                              pick_fn, conv_fn):
-        """创建转换卡片（三列网格中的一列，带彩色图标徽章）"""
+        """创建转换卡片（三列网格中的一列，等高铺满，按钮与进度区沉底对齐）"""
         card = self._card(parent)
-        card.grid(row=0, column=col, sticky="new", padx=5, pady=2)
+        padx_left = 0 if col == 0 else 8
+        padx_right = 0 if col == 2 else 8
+        card.grid(row=0, column=col, sticky="nsew", padx=(padx_left, padx_right))
         inner = self._tframe(card, "card")
-        inner.pack(fill=BOTH, expand=True, padx=16, pady=14)
+        inner.pack(fill=BOTH, expand=True, padx=18, pady=18)
 
         head = self._tframe(inner, "card")
         head.pack(fill=X)
-        self._chip(head, icon, chip).pack(side=LEFT, padx=(0, 10))
-        self._tlabel(head, title, (UI_FONT, 12, "bold"),
-                     fg="fg", bg="card").pack(side=LEFT, pady=(2, 0))
+        self._chip(head, icon, chip).pack(side=LEFT, padx=(0, 12))
+        self._tlabel(head, title, (UI_FONT, 13, "bold"),
+                     fg="fg", bg="card").pack(side=LEFT)
 
         self._tlabel(inner, desc, (UI_FONT, 9), fg="dim", bg="card",
-                     wraplength=250, justify=LEFT).pack(anchor=W, pady=(10, 2))
-        self._tlabel(inner, exts, ("Consolas", 8), fg="faint", bg="card",
-                     wraplength=250).pack(anchor=W, pady=(0, 10))
+                     wraplength=260, justify=LEFT).pack(anchor=W, pady=(14, 4))
+        self._tlabel(inner, exts, ("Consolas", 9), fg="faint", bg="card",
+                     wraplength=260).pack(anchor=W, pady=(0, 14))
+
+        # 拖拽提示区（柔和浅底色块，填充卡片中部留白并说明交互）
+        drop_box = self._tframe(inner, "card2")
+        drop_box.pack(fill=X)
+        self._tlabel(drop_box, "把文件拖进窗口即可自动识别归类",
+                     (UI_FONT, 8), fg="dim", bg="card2").pack(anchor=W, padx=10, pady=8)
+
+        # 弹性留白，把按钮与进度条推到卡片底部，三张卡底边完全对齐
+        spacer = self._tframe(inner, "card")
+        spacer.pack(fill=BOTH, expand=True)
+
+        btn_frame = self._tframe(inner, "card")
+        btn_frame.pack(fill=X, pady=(16, 12))
+
+        Button(btn_frame, text="选择文件", style="Ghost.TButton",
+                   command=pick_fn).pack(side=LEFT, fill=X, expand=True)
+        Button(btn_frame, text="开始转换", style="Accent.TButton",
+                   command=conv_fn).pack(side=LEFT, fill=X, expand=True, padx=(8, 0))
 
         self.convert_cards[key] = {
             "files": [],
@@ -816,15 +849,7 @@ class App(ttk.Window):
             "conv_fn": conv_fn,
         }
 
-        btn_frame = self._tframe(inner, "card")
-        btn_frame.pack(fill=X, pady=(0, 10))
-
-        Button(btn_frame, text="选择文件", style="Ghost.Small.TButton",
-                   command=pick_fn).pack(side=LEFT)
-        Button(btn_frame, text="开始转换", style="Accent.Small.TButton",
-                   command=conv_fn).pack(side=LEFT, padx=(8, 0))
-
-        self.convert_cards[key]["progress"].pack(fill=X, pady=(0, 4))
+        self.convert_cards[key]["progress"].pack(fill=X, pady=(0, 6))
         row = self._tframe(inner, "card")
         row.pack(fill=X)
         self.convert_cards[key]["status"].pack(side=LEFT)
@@ -906,7 +931,7 @@ class App(ttk.Window):
         if getattr(self, "_url_placeholder_active", False):
             self.url_text.config(fg=pal["ph"])
         self.theme_btn.config(text=pal["btn_other"])
-        ui_style.style_titlebar(self, dark=pal["dark"])
+        ui_style.style_titlebar(self, dark=pal["dark"], pal=pal)
         if getattr(self, "_nav_rows", None):
             self._update_nav()
 
