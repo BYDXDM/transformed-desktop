@@ -356,6 +356,19 @@ def materialize_bili_cookiefile():
     return path
 
 
+def persist_login_cookies(ok, cookies, save_fn=None):
+    """扫码登录结果落盘。返回 (success, error_message)；非成功结果不写盘。"""
+    if not ok:
+        return False, ""
+    if not isinstance(cookies, dict) or not cookies.get("SESSDATA"):
+        return False, "登录响应缺少有效 SESSDATA"
+    try:
+        (save_fn or save_bili_cookies)(cookies)
+    except Exception as e:
+        return False, f"保存登录凭据失败: {e}"
+    return True, ""
+
+
 def bili_cookies_exist():
     return bool(load_bili_cookies())
 

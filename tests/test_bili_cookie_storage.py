@@ -9,6 +9,35 @@ import pytest
 
 import bili_api
 
+
+def test_persist_login_cookies_success_calls_saver():
+    saved = []
+    ok, err = bili_api.persist_login_cookies(
+        True, dict(COOKIES), save_fn=lambda c: saved.append(c))
+    assert ok is True and err == ""
+    assert saved == [COOKIES]
+
+
+def test_persist_login_cookies_failure_does_not_save():
+    called = []
+    ok, err = bili_api.persist_login_cookies(
+        False, None, save_fn=lambda c: called.append(c))
+    assert ok is False and called == []
+
+
+def test_persist_login_cookies_missing_sessdata_rejected():
+    called = []
+    ok, err = bili_api.persist_login_cookies(
+        True, {"bili_jct": "x"}, save_fn=lambda c: called.append(c))
+    assert ok is False and "SESSDATA" in err and called == []
+
+
+def test_persist_login_cookies_saver_exception_reported():
+    def boom(c):
+        raise OSError("disk full")
+    ok, err = bili_api.persist_login_cookies(True, dict(COOKIES), save_fn=boom)
+    assert ok is False and "保存登录凭据失败" in err
+
 COOKIES = {"SESSDATA": "secret-value", "bili_jct": "csrf", "DedeUserID": "42"}
 
 

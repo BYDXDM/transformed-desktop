@@ -58,6 +58,7 @@ from bili_api import (
     bili_cookies_exist,
     bili_logout,
     bili_user_id,
+    persist_login_cookies,
     generate_login_qr,
     wait_login_qr,
     materialize_bili_cookiefile,
@@ -1091,39 +1092,49 @@ class App(ttk.Window):
         self._run_on_ui("bili-login", lambda: self._show_login_dlg(img, qrcode_key))
 
     def _show_login_dlg(self, qr_img, qrcode_key):
+        pal = self._theme_colors()
         dlg = tk.Toplevel(self)
         dlg.title("B 站扫码登录")
         dlg.resizable(False, False)
-        dlg.transient(self)
-        dlg.grab_set()
-        dlg.configure(bg=self._theme_colors()["root"])
+        try:
+            # 先挂完全部控件再 grab_set：万一中途异常也不会留下空白的模态锁死窗
+            dlg.configure(bg=pal["root"])
+            tk.Label(dlg, text="请用 B 站 APP 扫描二维码登录",
+                     font=(UI_FONT, 10, "bold"),
+                     bg=pal["root"], fg=pal["fg"]).pack(padx=16, pady=(14, 6))
+            photo = ImageTk.PhotoImage(qr_img)
+            self._qr_photo = photo  # 持引用，防止被 GC 后图片消失
+            tk.Label(dlg, image=photo, bd=0, bg=pal["root"]).pack(padx=16, pady=4)
+            status_lbl = tk.Label(dlg, text="等待扫码…", font=(UI_FONT, 9),
+                                  bg=pal["root"], fg=pal["dim"])
+            status_lbl.pack(padx=16, pady=(2, 4))
+            tk.Label(dlg, text="登录凭据仅保存在本机；登录后 B 站视频可下载更高清晰度",
+                     font=(UI_FONT, 8), bg=pal["root"], fg=pal["faint"]).pack(padx=16, pady=(0, 8))
 
-        # ttk 控件不接受 bg/fg（TclError: unknown option "-bg"），要自绘底色只能用 tk.Label
-        tk.Label(dlg, text="请用 B 站 APP 扫描二维码登录",
-                 font=(UI_FONT, 10, "bold"),
-                 bg=self._theme_colors()["root"],
-                 fg=self._theme_colors()["fg"]).pack(padx=16, pady=(14, 6))
-        photo = ImageTk.PhotoImage(qr_img)
-        self._qr_photo = photo  # 持引用，防止被 GC 后图片消失
-        tk.Label(dlg, image=photo, bd=0,
-                 bg=self._theme_colors()["root"]).pack(padx=16, pady=4)
-        status_lbl = ttk.Label(dlg, text="等待扫码…", style="Dim.TLabel")
-        status_lbl.pack(padx=16, pady=(2, 4))
-        ttk.Label(dlg, text="登录凭据仅保存在本机；登录后 B 站视频可下载更高清晰度",
-                  font=(UI_FONT, 8), style="Faint.TLabel").pack(padx=16, pady=(0, 8))
+            stop_event = threading.Event()
 
-        stop_event = threading.Event()
+            def close():
+                stop_event.set()
+                try:
+                    dlg.grab_release()
+                except Exception:
+                    pass
+                try:
+                    dlg.destroy()
+                except Exception:
+                    pass
 
-        def close():
-            stop_event.set()
+            Button(dlg, text="取消", style="Ghost.TButton",
+                   command=close).pack(pady=(0, 12))
+            dlg.protocol("WM_DELETE_WINDOW", close)
+            dlg.transient(self)
+            dlg.grab_set()
+        except Exception:
             try:
                 dlg.destroy()
             except Exception:
                 pass
-
-        Button(dlg, text="取消", style="Ghost.TButton",
-                   command=close).pack(pady=(0, 12))
-        dlg.protocol("WM_DELETE_WINDOW", close)
+            raise
 
         def ui_status(msg):
             self._run_on_ui("bili-login", lambda m=msg: self._safe_lbl(status_lbl, m))
@@ -1132,11 +1143,17 @@ class App(ttk.Window):
             ok, cookies, msg = wait_login_qr(qrcode_key, status_cb=ui_status,
                                              stop_event=stop_event)
             def finish():
-                if ok:
+                save_ok, save_err = persist_login_cookies(ok, cookies)
+                close()  # 先释放模态 grab 并关掉二维码弹窗，再弹结果提示（主窗口模态中不能弹窗）
+                if ok and not save_ok:
+                    self.status.config(text="B 站登录凭据保存失败")
+                    self.show_toast("保存失败", save_err, "error")
+                elif save_ok:
                     self._update_bili_btn()
                     self.status.config(text="✅ B 站登录成功")
                     self.show_toast("成功", "B 站登录成功，之后下载 B 站视频可获取更高清晰度", "success")
                 elif msg != "已取消":
+                    self.status.config(text=f"B 站登录未完成: {msg}")
                     self.show_toast("未完成", msg, "warning")
             self._run_on_ui("bili-login", finish)
 
